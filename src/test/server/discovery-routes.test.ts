@@ -247,7 +247,7 @@ describe("discovery read endpoints (GET /api/v1/discovery/:id)", () => {
     expect(commenters.status).toBe(502);
 
     const results = await app.request(`/api/v1/discovery/${RUN_ID}/results`);
-    expect(results.status).toBe(501); // results is still NotImplemented
+    expect(results.status).toBe(502);
   });
 
   it("validates the run id before returning an error", async () => {

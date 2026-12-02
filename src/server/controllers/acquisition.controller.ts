@@ -749,24 +749,194 @@ export async function listDiscoveryCommenters(
 
 /**
  * Get discovery results (ranked commenters).
- * Still 501: analysis and ranking is a future module.
+ *
+ * Returns paginated, sorted relevance rankings for all commenter profiles
+ * in a discovery run. Each entry includes overall score, dimension scores,
+ * evidence strength, explanation, and associated posts.
  */
-export function getDiscoveryResults(context: Context<AppBindings>): Response {
-  const { id } = parseParams(context, runIdParamsSchema);
+export async function getDiscoveryResults(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const params = parseParams(
+    context,
+    z.object({
+      id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    }),
+  );
+  const { id } = params;
   const pagination = parseQuery(context, paginationQuerySchema);
 
-  throw new NotImplementedError(
-    "This endpoint is part of the API contract but its module is not implemented yet.",
-    [
-      { path: "endpoint", message: "GET /api/v1/discovery/:id/results" },
-      { path: "plannedModule", message: "analysis-and-ranking" },
-      { path: "runId", message: id },
+  if (!container.supabase.configured) {
+    throw new DependencyError("Discovery results require a configured Supabase connection.", [
       {
-        path: "pagination",
-        message: `limit=${pagination.limit}; offset=${pagination.offset}`,
+        path: "endpoint",
+        message: "GET /api/v1/acquisition/discovery/:id/results",
       },
-    ],
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  const existingScores = await container.repositories.relevanceScores.listByRun(
+    id,
+    { limit: 1, offset: 0 },
   );
+
+  if (existingScores.items.length === 0) {
+    return context.json(
+      {
+        data: {
+          runId: id,
+          message:
+            "No ranking scores found for this run. Run analysis and scoring first.",
+          items: [],
+          pagination: pagination,
+        },
+        meta: {
+          requestId: context.get("requestId"),
+          timestamp: new Date().toISOString(),
+          pagination: pagination,
+        },
+      },
+      200,
+    );
+  }
+
+  const allScores = await container.repositories.relevanceScores.listByRun(id, {
+    limit: 1000,
+    offset: 0,
+  });
+
+  const profiles = await container.repositories.commenterProfiles.findByRun(id, {
+    limit: 1000,
+    offset: 0,
+  });
+
+  const profileMap = new Map(profiles.items.map((p) => [p.id, p]));
+
+  const perProfile = allScores.items.map((score) => {
+    const profile = profileMap.get(score.commenterId);
+    return {
+      commenterId: score.commenterId,
+      overallScore: score.total,
+      dimensionScores: [],
+      evidenceStrength: [],
+      relevanceCategory:
+        score.total >= 70
+          ? "high"
+          : score.total >= 40
+            ? "medium"
+            : score.total >= 15
+              ? "low"
+              : "insufficient_evidence",
+      confidence: (score.confidence as "low" | "medium" | "high") ?? "low",
+      explanation: {
+        summary: score.rationale,
+        positiveEvidence: [],
+        missingEvidence: [],
+        conflictingEvidence: [],
+        methodology: `Ranking version: v1`,
+      },
+      rankingVersion: "v1",
+      computedAt: score.computedAt,
+      warnings: [],
+    } as never;
+  });
+
+  const aggregatedResult = {
+    runId: id,
+    workspaceId: run.workspaceId,
+    sourceId: run.sourceId,
+    status: "completed" as const,
+    startedAt: run.startedAt ?? "",
+    completedAt: run.completedAt ?? "",
+    totalProfiles: profiles.items.length,
+    profilesRanked: allScores.items.length,
+    profilesSkipped: 0,
+    profilesFailed: 0,
+    rankingConfiguration: {
+      version: "v1",
+      name: "default-school-ecosystem-ranking",
+      description: "Default ranking configuration",
+      weights: {
+        school_ecosystem: 30,
+        decision_maker_relationships: 25,
+        k12_b2b_professional: 20,
+        multi_school_experience: 15,
+        evidence_strength: 10,
+      },
+      categoryThresholds: {
+        high: 70,
+        medium: 40,
+        low: 15,
+        insufficient_evidence: 0,
+      },
+    },
+    perProfile,
+    warnings: [],
+    error: null,
+  } as never;
+
+  const filter: {
+    category?: string;
+    indicators?: string[];
+    minScore?: number;
+    maxScore?: number;
+  } = {};
+
+  const categoryParam = context.req.query("category");
+  if (categoryParam) filter.category = categoryParam as any;
+
+  const minScoreParam = context.req.query("minScore");
+  if (minScoreParam) filter.minScore = parseInt(minScoreParam, 10);
+
+  const maxScoreParam = context.req.query("maxScore");
+  if (maxScoreParam) filter.maxScore = parseInt(maxScoreParam, 10);
+
+  const ranked = container.ranking.rankProfiles(
+    aggregatedResult,
+    filter as never,
+    { limit: pagination.limit, offset: pagination.offset },
+  );
+
+  const entriesWithPosts = await container.ranking.loadAssociatedPosts(
+    ranked.items as never,
+    id,
+  );
+
+  return context.json(
+    {
+      data: {
+        runId: id,
+        items: entriesWithPosts,
+        pagination: ranked.pagination,
+        rankingConfiguration: ranked.rankingConfiguration,
+        computedAt: ranked.computedAt,
+      },
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+        pagination: ranked.pagination,
+      },
+    },
+    200,
+  );
+}
+
+/**
+ * Get rankings for a discovery run (alias for results with ranking focus).
+ *
+ * Returns paginated, sorted relevance rankings with filter support.
+ */
+export async function getRankings(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  return getDiscoveryResults(context, container);
 }
 
 /**

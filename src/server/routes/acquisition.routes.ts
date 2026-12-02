@@ -10,6 +10,7 @@ import {
   listDiscoveryPosts,
   listDiscoveryCommenters,
   getDiscoveryResults,
+  getRankings,
   analyseProfiles,
   getAnalysis,
   evaluateSemanticSimilarity,
@@ -33,7 +34,8 @@ export function acquisitionRoutes(container: AppContainer): Hono<AppBindings> {
   routes.post("/discovery/:id/semantic-evaluate", (context) => evaluateSemanticSimilarity(context, container));
   routes.get("/discovery/:id/semantic-evaluation", (context) => getSemanticEvaluation(context, container));
   routes.get("/discovery/:id/analysis", (context) => getAnalysis(context, container));
-  routes.get("/discovery/:id/results", (context) => getDiscoveryResults(context));
+  routes.get("/discovery/:id/results", (context) => getDiscoveryResults(context, container));
+  routes.get("/discovery/:id/rankings", (context) => getRankings(context, container));
 
   // Import
   routes.post("/import", (context) => importDataset(context, container));

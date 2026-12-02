@@ -15,6 +15,8 @@ import { SemanticDocumentBuilder } from "./services/semantic-document-builder";
 import { TargetCategoryRegistry } from "./services/target-category-registry";
 import { EmbeddingService } from "./services/embedding.service";
 import { HybridSemanticEvaluationService } from "./services/hybrid-semantic-evaluation.service";
+import { RankingService } from "./services/ranking-service";
+import { RelevanceScoringService } from "./services/relevance-scoring-service";
 import { DemoProviderAdapter } from "./providers/demo-provider.adapter";
 import { ManualUrlsAdapter } from "./providers/manual-urls.adapter";
 import { UploadProviderAdapter } from "./providers/upload-provider.adapter";
@@ -38,6 +40,8 @@ export interface AppContainer {
   readonly profileEnrichment: ProfileEnrichmentService;
   readonly profileAnalysis: ProfileAnalysisService;
   readonly semanticEvaluation: HybridSemanticEvaluationService;
+  readonly relevanceScoring: RelevanceScoringService;
+  readonly ranking: RankingService;
   readonly postDiscovery: PostDiscoveryService;
   readonly normalisation: NormalisationService;
   readonly health: HealthService;
@@ -190,6 +194,48 @@ export function createContainer(
     },
   );
 
+  // Instantiate relevance scoring service
+  const relevanceScoring = new RelevanceScoringService(
+    config,
+    supabase,
+    {
+      discoveryRuns: repositories.discoveryRuns,
+      commenterProfiles: repositories.commenterProfiles,
+      profileAnalyses: repositories.profileAnalyses,
+      relevanceScores: repositories.relevanceScores,
+    },
+    {
+      version: "v1",
+      name: "default-school-ecosystem-ranking",
+      description:
+        "Weighted scoring model for EDXSO school-network outreach relevance.",
+      weights: {
+        school_ecosystem: 30,
+        decision_maker_relationships: 25,
+        k12_b2b_professional: 20,
+        multi_school_experience: 15,
+        evidence_strength: 10,
+      },
+      categoryThresholds: {
+        high: 70,
+        medium: 40,
+        low: 15,
+        insufficient_evidence: 0,
+      },
+    },
+    {
+      maxConcurrency: 3,
+      timeoutMs: config.requestTimeoutMs,
+    },
+  );
+
+  // Instantiate ranking service
+  const ranking = new RankingService({
+    commenterProfiles: repositories.commenterProfiles,
+    postCommenterRelationships: repositories.postCommenterRelationships,
+    discoveredPosts: repositories.discoveredPosts,
+  });
+
   // Instantiate post discovery service with search providers only
   const postDiscovery = new PostDiscoveryService(
     config,
@@ -213,6 +259,8 @@ export function createContainer(
     profileEnrichment,
     profileAnalysis,
     semanticEvaluation,
+    relevanceScoring,
+    ranking,
     postDiscovery,
     normalisation,
     health: new HealthService(config, supabase, clock),
