@@ -45,7 +45,7 @@ describe("request logging", () => {
     });
   });
 
-  it("logs one warn line for an expected 501 and no stack", async () => {
+  it("logs one error line for a dependency failure and no stack", async () => {
     const { logger, entries } = capturingLogger();
     const app = testApp(undefined, { logger });
 
@@ -57,9 +57,9 @@ describe("request logging", () => {
 
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
-      level: "warn",
+      level: "error",
       event: "http.error",
-      fields: { status: 501, code: "NOT_IMPLEMENTED", stack: null },
+      fields: { status: 502, code: "DEPENDENCY_ERROR" },
     });
   });
 

@@ -29,6 +29,9 @@ export function fakeSupabase(
 ): SupabaseGateway {
   const configured = options.configured ?? false;
 
+  // Default mock run id used for discovery run create/save responses.
+  const MOCK_RUN_ID = "mock-discovery-run-id";
+
   return {
     configured,
     async health() {
@@ -42,15 +45,40 @@ export function fakeSupabase(
         message: null,
       };
     },
-    async rest<T>(): Promise<T> {
-      if (options.rest) return options.rest("", {});
-      throw new Error("Supabase rest() is not used by these tests.");
+    async rest<T>(_path: string, _init: unknown): Promise<T> {
+      if (options.rest) return options.rest(_path, _init);
+      // Default: successful no-op for writes (e.g. upsertMany).
+      return undefined as unknown as T;
     },
-    async restWithMeta<T>(): Promise<{ data: T; headers: Headers }> {
+    async restWithMeta<T>(_path: string, _init: unknown): Promise<{ data: T; headers: Headers }> {
       if (options.restWithMeta) {
-        return options.restWithMeta("", {});
+        return options.restWithMeta(_path, _init);
       }
-      throw new Error("Supabase restWithMeta() is not used by these tests.");
+      const path = String(_path);
+      const init = _init as { method?: string; body?: unknown } | undefined;
+      const method = init?.method?.toUpperCase() ?? "GET";
+
+      // Discovery run create (POST) returns a row so the repository can read the id.
+      if (path.startsWith("discovery_runs") && method === "POST") {
+        return {
+          data: [{ id: MOCK_RUN_ID }] as unknown as T[],
+          headers: new Headers(),
+        } as unknown as { data: T; headers: Headers };
+      }
+
+      // Discovery run save/update (PATCH) returns the updated row.
+      if (path.startsWith("discovery_runs") && method === "PATCH") {
+        return {
+          data: [{ id: MOCK_RUN_ID }] as unknown as T[],
+          headers: new Headers(),
+        } as unknown as { data: T; headers: Headers };
+      }
+
+      // Default: empty result set.
+      return {
+        data: [] as unknown as T,
+        headers: new Headers(),
+      } as unknown as { data: T; headers: Headers };
     },
   };
 }

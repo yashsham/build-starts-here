@@ -1,25 +1,18 @@
 import type { Context } from "hono";
+import { z } from "zod";
 
 import type { AppBindings } from "../types/api";
-import { NotImplementedError, ValidationError } from "../utils/errors";
+import type { AppContainer } from "../container";
+import {
+  NotFoundError,
+  NotImplementedError,
+  ValidationError,
+  DependencyError,
+  ConfigurationError,
+} from "../utils/errors";
 import { parseJson, parseParams, parseQuery } from "../validators/http";
 import { paginationQuerySchema, runIdParamsSchema } from "../validators/common";
 import { createDiscoverySchema } from "../validators/discovery";
-
-function notImplemented(
-  endpoint: string,
-  plannedModule: string,
-  extraDetails: { path: string; message: string }[] = [],
-): never {
-  throw new NotImplementedError(
-    "This endpoint is part of the API contract but its module is not implemented yet.",
-    [
-      { path: "endpoint", message: endpoint },
-      { path: "plannedModule", message: plannedModule },
-      ...extraDetails,
-    ],
-  );
-}
 
 function readIdempotencyKey(context: Context<AppBindings>): string | null {
   const header = context.req.header("Idempotency-Key");
@@ -37,61 +30,231 @@ function readIdempotencyKey(context: Context<AppBindings>): string | null {
 }
 
 /**
- * Validates the create-run contract now so clients can integrate early, but
- * deliberately returns 501: no run is created and no fake IDs are produced.
+ * Create and execute a discovery run using the Post Discovery Engine.
+ *
+ * Maps the API source string to the PostDiscoveryService source kind,
+ * validates the phrase and source, then executes the full 12-step pipeline.
  */
-export async function createDiscovery(context: Context<AppBindings>): Promise<Response> {
-  await parseJson(context, createDiscoverySchema);
-  readIdempotencyKey(context);
+export async function createDiscovery(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const input = await parseJson(context, createDiscoverySchema);
+  const idempotencyKey = readIdempotencyKey(context);
 
-  notImplemented("POST /api/v1/discovery", "discovery-orchestration", [
+  if (!container.supabase.configured) {
+    throw new DependencyError("Discovery requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "POST /api/v1/discovery",
+      },
+      {
+        path: "note",
+        message: "Configure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to enable discovery.",
+      },
+    ]);
+  }
+
+  const postDiscovery = container.postDiscovery;
+  if (!postDiscovery) {
+    throw new DependencyError("Post discovery service is not available.");
+  }
+
+  const sourceKindMap: Record<string, "demo" | "upload" | "manual_urls" | "licensed_provider"> = {
+    "demo-dataset": "demo",
+    "uploaded-dataset": "upload",
+    "linkedin-urls": "manual_urls",
+    "licensed-provider": "licensed_provider",
+  };
+
+  const sourceKind = sourceKindMap[input.source];
+  if (!sourceKind) {
+    throw new ValidationError(`Unknown source: ${input.source}`, [
+      { path: "source", message: `Source "${input.source}" is not supported.` },
+    ]);
+  }
+
+  if (sourceKind === "licensed_provider") {
+    const config = postDiscovery.getSourceConfig(sourceKind);
+    if (!config || !config.enabled) {
+      throw new ConfigurationError(
+        "Licensed provider is not configured. Set LICENSED_PROVIDER_ID, LICENSED_PROVIDER_BASE_URL, and LICENSED_PROVIDER_API_KEY.",
+      );
+    }
+  }
+
+  const result = await postDiscovery.executePostDiscovery(
+    container.config.defaultWorkspaceId,
+    sourceKind,
+    input.phrase,
+    input.requestedPostLimit,
+    idempotencyKey ?? undefined,
+  );
+
+  return context.json(
     {
-      path: "note",
-      message: "Request validation passed; execution waits for the database and provider modules.",
+      data: {
+        runId: result.runId,
+        phrase: result.phrase,
+        sourceId: result.sourceId,
+        targetCount: result.selection.targetCount,
+        actualCount: result.selection.actualCount,
+        completionStatus: result.selection.completionStatus,
+        reason: result.selection.reason,
+        posts: result.selection.posts.map((p) => ({
+          providerPostId: p.post.providerPostId,
+          url: p.post.url,
+          authorName: p.post.authorName,
+          authorProfileUrl: p.post.authorProfileUrl,
+          publishedAt: p.post.publishedAt,
+          snippet: p.post.snippet,
+          matchedPhrase: p.post.matchedPhrase,
+          relevanceStatus: p.relevanceValidation.status,
+          relevanceConfidence: p.relevanceValidation.confidence,
+          relevanceEvidence: p.relevanceValidation.evidence,
+          relevanceRationale: p.relevanceValidation.rationale,
+          extractionStatus: p.extractionStatus,
+          metadataValidation: {
+            urlValid: p.metadataValidation.urlValid,
+            authorPresent: p.metadataValidation.authorPresent,
+            dateValid: p.metadataValidation.dateValid,
+            snippetPresent: p.metadataValidation.snippetPresent,
+            sourceReferencePresent: p.metadataValidation.sourceReferencePresent,
+          },
+          sourceReference: p.sourceReference,
+        })),
+        warnings: result.selection.warnings.concat(result.warnings),
+      },
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+      },
     },
-  ]);
+    201,
+  );
 }
 
-export function getDiscovery(context: Context<AppBindings>): Response {
+/**
+ * Get a discovery run by ID.
+ */
+export async function getDiscovery(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
   const { id } = parseParams(context, runIdParamsSchema);
 
-  return notImplemented("GET /api/v1/discovery/:id", "discovery-run-repository", [
-    { path: "runId", message: id },
-  ]);
+  if (!container.supabase.configured) {
+    throw new DependencyError("Discovery requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "GET /api/v1/discovery/:id",
+      },
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  return context.json(
+    {
+      data: run,
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+      },
+    },
+    200,
+  );
 }
 
-export function listDiscoveryPosts(context: Context<AppBindings>): Response {
+/**
+ * List posts for a discovery run.
+ */
+export async function listDiscoveryPosts(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
   const { id } = parseParams(context, runIdParamsSchema);
   const pagination = parseQuery(context, paginationQuerySchema);
 
-  return notImplemented("GET /api/v1/discovery/:id/posts", "post-repository", [
-    { path: "runId", message: id },
-    { path: "pagination", message: `limit=${pagination.limit}; offset=${pagination.offset}` },
-  ]);
+  if (!container.supabase.configured) {
+    throw new DependencyError("Discovery requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "GET /api/v1/discovery/:id/posts",
+      },
+    ]);
+  }
+
+  const result = await container.repositories.discoveredPosts.listByRun(id, pagination);
+
+  return context.json(
+    {
+      data: result,
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+        pagination: result.pagination,
+      },
+    },
+    200,
+  );
 }
 
-export function listDiscoveryCommenters(context: Context<AppBindings>): Response {
+/**
+ * List commenters for a discovery run.
+ */
+export async function listDiscoveryCommenters(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
   const { id } = parseParams(context, runIdParamsSchema);
   const pagination = parseQuery(context, paginationQuerySchema);
 
-  return notImplemented("GET /api/v1/discovery/:id/commenters", "commenter-profile-repository", [
-    { path: "runId", message: id },
+  if (!container.supabase.configured) {
+    throw new DependencyError("Discovery requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "GET /api/v1/discovery/:id/commenters",
+      },
+    ]);
+  }
+
+  const result = await container.repositories.commenterProfiles.findByRun(id, pagination);
+
+  return context.json(
     {
-      path: "pagination",
-      message: `limit=${pagination.limit}; offset=${pagination.offset}`,
+      data: result,
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+        pagination: result.pagination,
+      },
     },
-  ]);
+    200,
+  );
 }
 
+/**
+ * Get discovery results (ranked commenters).
+ * Still 501: analysis and ranking is a future module.
+ */
 export function getDiscoveryResults(context: Context<AppBindings>): Response {
   const { id } = parseParams(context, runIdParamsSchema);
   const pagination = parseQuery(context, paginationQuerySchema);
 
-  return notImplemented("GET /api/v1/discovery/:id/results", "analysis-and-ranking", [
-    { path: "runId", message: id },
-    {
-      path: "pagination",
-      message: `limit=${pagination.limit}; offset=${pagination.offset}`,
-    },
-  ]);
+  throw new NotImplementedError(
+    "This endpoint is part of the API contract but its module is not implemented yet.",
+    [
+      { path: "endpoint", message: "GET /api/v1/discovery/:id/results" },
+      { path: "plannedModule", message: "analysis-and-ranking" },
+      { path: "runId", message: id },
+      {
+        path: "pagination",
+        message: `limit=${pagination.limit}; offset=${pagination.offset}`,
+      },
+    ],
+  );
 }

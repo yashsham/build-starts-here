@@ -8,7 +8,7 @@ import {
   listDiscoveryPosts,
   listDiscoveryCommenters,
   getDiscoveryResults,
-} from "../controllers/acquisition.controller";
+} from "../controllers/discovery.controller";
 
 export function discoveryRoutes(container: AppContainer): Hono<AppBindings> {
   const routes = new Hono<AppBindings>();
