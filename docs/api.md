@@ -81,19 +81,68 @@ These validate input and then return `501 NOT_IMPLEMENTED`. They never return
 fake IDs, counts or records. The error details name the endpoint and the
 planned module.
 
-| Method | Path                                | Notes                                                                                                                |
-| ------ | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/v1/discovery`                 | Body per `CreateDiscoveryRequest`; optional `Idempotency-Key` (8–128 URL-safe chars) is validated but not yet stored |
-| GET    | `/api/v1/discovery/{id}`            | `id` is 1–64 URL-safe chars                                                                                          |
-| GET    | `/api/v1/discovery/{id}/posts`      | Paginated                                                                                                            |
-| GET    | `/api/v1/discovery/{id}/commenters` | Paginated                                                                                                            |
-| GET    | `/api/v1/discovery/{id}/results`    | Paginated, ranked                                                                                                    |
+| Method | Path                                                | Notes                                                                                                                |
+| ------ | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/discovery`                                 | Body per `CreateDiscoveryRequest`; optional `Idempotency-Key` (8–128 URL-safe chars) is validated but not yet stored |
+| GET    | `/api/v1/discovery/{id}`                            | `id` is 1–64 URL-safe chars; includes `commenterExtraction` summary                                                  |
+| GET    | `/api/v1/discovery/{id}/posts`                      | Paginated                                                                                                            |
+| GET    | `/api/v1/discovery/{id}/commenters`                 | Paginated; returns commenter profiles with associated post IDs and URLs                                              |
+| POST   | `/api/v1/discovery/{id}/commenters/extract`         | Triggers commenter extraction for all discovered posts in the run                                                    |
+| GET    | `/api/v1/discovery/{id}/commenters/:profileId`      | Returns structured profile details, completeness, provenance, and enrichment status                                  |
+| POST   | `/api/v1/discovery/{id}/analyse`                    | Triggers AI analysis for all commenter profiles in the run                                                           |
+| GET    | `/api/v1/discovery/{id}/analysis`                   | Returns paginated analysis results for the run                                                                       |
+| GET    | `/api/v1/discovery/{id}/results`                    | Paginated, ranked                                                                                                    |
 
-`POST /api/v1/discovery` accepts `phrase` (2–120 chars) and `source`:
-`authorized-provider`, `linkedin-urls`, `uploaded-dataset`, `demo-dataset`.
-`postUrls` (max 50) is required only for `linkedin-urls` and must be HTTPS
-LinkedIn URLs; `datasetId` is required for `uploaded-dataset`;
-`requestedPostLimit` is 1–5 (default 5).
+### `GET /api/v1/discovery/{id}/commenters`
+
+Returns commenter profiles for a discovery run with post-to-commenter traceability.
+
+**Response `data`:**
+- `runId` — the discovery run ID
+- `uniqueCommenterCount` — total unique commenters across all posts
+- `commenters[]` — each with `id`, `identityKey`, `identityKind`, `canonicalProfileUrl`, `displayName`, `headline`, `currentRole`, `organization`, `location`, `providerProfileId`, `provenance`, `associatedPosts[]` (postId, postUrl, commentedAt, extractionStatus), `extractionStatus`
+- `pagination` — standard pagination envelope
+
+### `POST /api/v1/discovery/{id}/commenters/extract`
+
+Triggers commenter extraction for every discovered post in the run. Returns aggregated extraction results including per-post pagination, completeness, dedup counts, and relationship counts.
+
+**Response `data`:** `AggregatedCommenterExtractionResult` with `status`, `completeness`, `uniqueCommenters`, `relationshipsCreated`, `relationshipsSkipped`, `pagesRequested`, `pagesProcessed`, `failedPages`, `providerLimitReached`, `perPost[]`, `warnings`.
+
+### `GET /api/v1/discovery/{id}/commenters/:profileId`
+
+Returns a single commenter profile with structured professional details, completeness assessment, field-level provenance, and enrichment status.
+
+**Response `data`:**
+- `id`, `identityKey`, `identityKind` — profile identity
+- `canonicalProfileUrl`, `displayName`, `headline`, `currentRole`, `organization`, `location`, `providerProfileId` — professional fields
+- `associatedPosts[]` — postId, postUrl, commentedAt, extractionStatus for each linked post
+- `completeness` — percentage, availableFields, missingFields, enrichmentStatus, dataFreshness
+- `enrichmentStatus`, `lastEnrichedAt` — enrichment lifecycle state
+- `provenance`, `firstSeenAt`, `lastSeenAt` — source provenance and timestamps
+
+### `POST /api/v1/discovery/{id}/analyse`
+
+Triggers AI analysis for every commenter profile in the discovery run. Returns aggregated analysis results including per-profile status, provider/model metadata, and caching information.
+
+**Response `data`:** `AggregatedAnalysisResult` with `status`, `totalProfiles`, `analysesCompleted`, `analysesSkipped`, `analysesFailed`, `cacheHits`, `providerLimitReached`, `perProfile[]`, `warnings`.
+
+Each `perProfile` entry includes `commenterId`, `status`, `assessment` (school-ecosystem relevance, decision authority, confidence, indicators, rationale, evidence), `model` (provider, modelId, promptVersion), `inputHash`, `tokensUsed`, `latencyMs`, and `error`.
+
+### `GET /api/v1/discovery/{id}/analysis`
+
+Returns paginated analysis results for a discovery run.
+
+**Response `data`:**
+- `runId` — the discovery run ID
+- `analyses[]` — each analysis with commenterId, status, assessment, model metadata, inputHash, timestamps
+- `pagination` — standard pagination envelope
+
+## AI Provider Configuration
+
+- **Groq** (primary): `GROQ_API_KEY`, `GROQ_BASE_URL`, `GROQ_MODEL` environment variables
+- **NVIDIA NIM** (fallback): `NVIDIA_API_KEY`, `NVIDIA_BASE_URL`, `NVIDIA_MODEL` environment variables
+- **Embeddings** (optional): `EMBEDDING_PROVIDER_ID`, `EMBEDDING_MODEL_ID`, `EMBEDDING_BASE_URL`, `EMBEDDING_DIMENSIONS`, `EMBEDDING_API_KEY` — when not configured, structured LLM classification is used instead
 
 ## Data-source semantics
 

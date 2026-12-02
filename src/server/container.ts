@@ -6,12 +6,18 @@ import {
 } from "./repositories/supabase/supabase-rest.gateway";
 import { createRepositories, type Repositories } from "./repositories/supabase";
 import { AcquisitionService } from "./services/acquisition.service";
+import { CommenterExtractionService } from "./services/commenter-extraction.service";
+import { ProfileEnrichmentService } from "./services/profile-enrichment.service";
+import { ProfileAnalysisService } from "./services/profile-analysis.service";
 import { PostDiscoveryService } from "./services/post-discovery.service";
 import { NormalisationService } from "./services/normalisation.service";
 import { DemoProviderAdapter } from "./providers/demo-provider.adapter";
 import { ManualUrlsAdapter } from "./providers/manual-urls.adapter";
 import { UploadProviderAdapter } from "./providers/upload-provider.adapter";
 import { LicensedProviderAdapter } from "./providers/licensed-provider.adapter";
+import { GroqLlmAdapter } from "./providers/groq-llm.adapter";
+import { NvidiaLlmAdapter } from "./providers/nvidia-llm.adapter";
+import { createEmbeddingProvider, NoopEmbeddingProvider } from "./providers/embedding-provider";
 import { HealthService } from "./services/health.service";
 import { SourceRegistryService } from "./services/source-registry.service";
 import { SystemClock } from "./utils/clock";
@@ -24,6 +30,9 @@ export interface AppContainer {
   readonly supabase: SupabaseGateway;
   readonly repositories: Repositories;
   readonly acquisition: AcquisitionService;
+  readonly commenterExtraction: CommenterExtractionService;
+  readonly profileEnrichment: ProfileEnrichmentService;
+  readonly profileAnalysis: ProfileAnalysisService;
   readonly postDiscovery: PostDiscoveryService;
   readonly normalisation: NormalisationService;
   readonly health: HealthService;
@@ -89,6 +98,67 @@ export function createContainer(
     [demoProvider, manualUrlsProvider, uploadProvider, licensedProvider],
   );
 
+  // Instantiate commenter extraction service with commenter-capable providers
+  const commenterExtraction = new CommenterExtractionService(
+    config,
+    supabase,
+    {
+      discoveryRuns: repositories.discoveryRuns,
+      discoveredPosts: repositories.discoveredPosts,
+      commenterProfiles: repositories.commenterProfiles,
+      postCommenterRelationships: repositories.postCommenterRelationships,
+    },
+    normalisation,
+    [demoProvider, manualUrlsProvider, uploadProvider, licensedProvider],
+  );
+
+  // Instantiate profile enrichment service with enrichment-capable providers
+  const profileEnrichment = new ProfileEnrichmentService(
+    config,
+    supabase,
+    {
+      discoveryRuns: repositories.discoveryRuns,
+      discoveredPosts: repositories.discoveredPosts,
+      commenterProfiles: repositories.commenterProfiles,
+    },
+    normalisation,
+    [demoProvider],
+  );
+
+  // Instantiate LLM providers for AI analysis
+  const groqLlm = new GroqLlmAdapter(config.ai.groq);
+  const nvidiaLlm = new NvidiaLlmAdapter(config.ai.nvidia);
+  const embeddingProvider = createEmbeddingProvider(
+    config.ai.embedding.enabled,
+    config.ai.embedding.providerId,
+    config.ai.embedding.modelId,
+    config.ai.embedding.baseUrl,
+    config.ai.embedding.dimensions,
+    config.ai.embedding.apiKey,
+  );
+
+  // Instantiate profile analysis service with LLM and embedding providers
+  const profileAnalysis = new ProfileAnalysisService(
+    config,
+    supabase,
+    {
+      discoveryRuns: repositories.discoveryRuns,
+      commenterProfiles: repositories.commenterProfiles,
+      postCommenterRelationships: repositories.postCommenterRelationships,
+      discoveredPosts: repositories.discoveredPosts,
+      profileAnalyses: repositories.profileAnalyses,
+    },
+    [groqLlm, nvidiaLlm],
+    embeddingProvider,
+    {
+      maxConcurrency: 3,
+      timeoutMs: config.requestTimeoutMs,
+      maxRetries: 3,
+      cacheEnabled: true,
+      promptVersion: "v1",
+    },
+  );
+
   // Instantiate post discovery service with search providers only
   const postDiscovery = new PostDiscoveryService(
     config,
@@ -108,6 +178,9 @@ export function createContainer(
     supabase,
     repositories,
     acquisition,
+    commenterExtraction,
+    profileEnrichment,
+    profileAnalysis,
     postDiscovery,
     normalisation,
     health: new HealthService(config, supabase, clock),

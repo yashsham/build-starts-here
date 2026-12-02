@@ -87,6 +87,9 @@ function createFakeRepositories(): {
       async upsert(profile: CommenterProfile) {
         return profile;
       },
+      async upsertMany(profiles: readonly CommenterProfile[]) {
+        return profiles.map((p) => ({ ...p }));
+      },
       async findById() {
         return null;
       },

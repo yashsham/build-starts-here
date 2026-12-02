@@ -36,6 +36,12 @@ export interface CommenterProfileRepository {
    * existing non-null facts and must not touch relationship rows.
    */
   upsert(profile: CommenterProfile): Promise<CommenterProfile>;
+  /**
+   * Batch upserts by (workspaceId, identityKey). Existing non-null facts are
+   * preserved; relationship rows are never touched. Returns the persisted
+   * profiles in the same order as the input.
+   */
+  upsertMany(profiles: readonly CommenterProfile[]): Promise<CommenterProfile[]>;
   findById(id: string): Promise<CommenterProfile | null>;
   findByRun(runId: string, pagination: PaginationParams): Promise<Paginated<CommenterProfile>>;
 }

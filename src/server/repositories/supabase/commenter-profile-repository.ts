@@ -65,6 +65,21 @@ export class SupabaseCommenterProfileRepository
     return toCommenterProfile(row);
   }
 
+  /**
+   * Batch upserts by (workspace_id, identity_key). Existing non-null facts are
+   * preserved (fill-missing-only). Relationship rows are never touched.
+   * Returns persisted profiles in input order.
+   */
+  async upsertMany(profiles: readonly CommenterProfile[]): Promise<CommenterProfile[]> {
+    if (profiles.length === 0) return [];
+
+    const results: CommenterProfile[] = [];
+    for (const profile of profiles) {
+      results.push(await this.upsert(profile));
+    }
+    return results;
+  }
+
   async findById(id: string): Promise<CommenterProfile | null> {
     const { data } = await this.gateway.restWithMeta<DbCommenterProfile[]>(
       `commenter_profiles?id=eq.${id}`,

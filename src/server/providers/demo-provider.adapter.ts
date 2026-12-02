@@ -7,6 +7,16 @@ import type {
   ProviderRequestContext,
   PostQuery,
 } from "../domain/interfaces/providers";
+import type {
+  EnrichmentProviderInput,
+  EnrichmentProviderOutput,
+  FieldProvenance,
+  FieldSource,
+  FieldVerificationStatus,
+  IProfileEnrichmentProvider,
+  SchoolEcosystemEvidence,
+} from "../domain/value-objects/enrichment";
+import { buildCommenterProvenance, sourceIdToKind } from "../utils/commenter-identity";
 
 /**
  * Deterministic demonstration provider.
@@ -32,6 +42,14 @@ const CAPABILITIES: ProviderCapabilities = {
   pagination: "offset",
   completenessReporting: true,
   maxPageSize: 100,
+  supportedFields: [
+    "currentRole",
+    "organization",
+    "location",
+    "headline",
+    "professionalBackground",
+  ],
+  authenticationRequired: false,
 };
 
 function toProviderPost(post: DiscoveryDataset["posts"][number]): ProviderPost {
@@ -163,5 +181,151 @@ export class DemoProviderAdapter {
       verified: true,
       message: "Demo provider available. All records are labelled [DEMO DATA].",
     };
+  }
+
+  /**
+   * Enrich profiles using the demo dataset.
+   * All returned data is visibly labelled [DEMO DATA].
+   */
+  async enrich(
+    input: EnrichmentProviderInput,
+    context: { requestId: string; signal?: AbortSignal },
+  ): Promise<EnrichmentProviderOutput> {
+    void context;
+
+    const enrichedProfiles: EnrichmentProviderOutput["enrichedProfiles"] = [];
+
+    for (let i = 0; i < input.profileUrls.length; i += 1) {
+      const profileUrl = input.profileUrls[i] ?? null;
+      const commenterId = input.commenterIds[i] ?? `unknown-${i}`;
+
+      // Look up the commenter in the demo dataset by profile URL.
+      const datasetCommenter = this.dataset.commenters.find(
+        (c) => c.profileUrl === profileUrl,
+      );
+
+      if (!datasetCommenter) {
+        // No match in demo dataset - return minimal enrichment.
+        enrichedProfiles.push({
+          commenterId,
+          canonicalProfileUrl: profileUrl,
+          displayName: null,
+          headline: null,
+          currentRole: null,
+          organization: null,
+          location: null,
+          professionalBackground: null,
+          fieldProvenance: {
+            canonicalProfileUrl: {
+              source: "source_provided" as FieldSource,
+              originalValue: profileUrl,
+              normalisedValue: profileUrl,
+              retrievedAt: new Date().toISOString(),
+              sourceReference: `demo-dataset:profile:${commenterId}`,
+              verificationStatus: "unverified" as FieldVerificationStatus,
+            },
+          },
+          schoolEcosystemEvidence: [],
+          sourceReference: `demo-dataset:profile:${commenterId}`,
+        });
+        continue;
+      }
+
+      const now = new Date().toISOString();
+      const provenance = buildCommenterProvenance({
+        sourceId: "demo-dataset",
+        providerId: null,
+        retrievedAt: now,
+        extractionMethod: "demo-enrichment",
+        evidenceRefs: [`commenter:${datasetCommenter.id}`],
+      });
+
+      // Collect school-ecosystem evidence from available fields.
+      const schoolEcosystemEvidence: SchoolEcosystemEvidence[] = [];
+      const textFields = [
+        { field: "currentRole", value: datasetCommenter.currentRole ?? null },
+        { field: "organization", value: datasetCommenter.organization ?? null },
+      ];
+      for (const { field, value } of textFields) {
+        if (!value) continue;
+        const lower = value.toLowerCase();
+        const indicator = this.matchSchoolEcosystemIndicator(lower);
+        if (indicator) {
+          schoolEcosystemEvidence.push({
+            indicator,
+            evidenceSnippet: value,
+            sourceUrl: datasetCommenter.profileUrl ?? null,
+            sourceReference: `demo-dataset:commenter:${datasetCommenter.id}:field:${field}`,
+          });
+        }
+      }
+
+      const fieldProvenance: Record<string, FieldProvenance> = {};
+      const fields: Array<[string, string | null]> = [
+        ["displayName", datasetCommenter.name ?? null],
+        ["headline", null],
+        ["currentRole", datasetCommenter.currentRole ?? null],
+        ["organization", datasetCommenter.organization ?? null],
+        ["location", datasetCommenter.location ?? null],
+        ["professionalBackground", null],
+      ];
+      for (const [fieldName, value] of fields) {
+        fieldProvenance[fieldName] = {
+          source: value ? ("source_provided" as FieldSource) : ("unavailable" as FieldSource),
+          originalValue: value,
+          normalisedValue: value,
+          retrievedAt: now,
+          sourceReference: `demo-dataset:commenter:${datasetCommenter.id}`,
+          verificationStatus: "unverified" as FieldVerificationStatus,
+        };
+      }
+
+      enrichedProfiles.push({
+        commenterId,
+        canonicalProfileUrl: datasetCommenter.profileUrl ?? null,
+        displayName: datasetCommenter.name ?? null,
+        headline: null,
+        currentRole: datasetCommenter.currentRole ?? null,
+        organization: datasetCommenter.organization ?? null,
+        location: datasetCommenter.location ?? null,
+        professionalBackground: null,
+        fieldProvenance,
+        schoolEcosystemEvidence,
+        sourceReference: `demo-dataset:commenter:${datasetCommenter.id}`,
+      });
+    }
+
+    return {
+      enrichedProfiles,
+      completeness: "complete",
+      warnings: [
+        "[DEMO DATA] All enrichment records are fictitious demonstration data. Never present as live LinkedIn results.",
+      ],
+    };
+  }
+
+  /**
+   * Match a school ecosystem indicator from lowercase text.
+   * Evidence collection only - never used for automatic classification.
+   */
+  private matchSchoolEcosystemIndicator(lower: string): SchoolEcosystemEvidence["indicator"] | null {
+    const indicatorKeywords: Record<SchoolEcosystemEvidence["indicator"], string[]> = {
+      education_consultant: ["consultant", "advisor"],
+      former_principal: ["former principal", "ex-principal"],
+      school_director: ["school director"],
+      school_owner: ["school owner"],
+      trustee: ["trustee"],
+      education_entrepreneur: ["entrepreneur", "founder"],
+      school_network_professional: ["academy trust", "school network"],
+      multi_school_experience: ["multiple schools", "several schools"],
+      school_decision_maker_relationships: ["school decision maker", "headteacher"],
+    };
+
+    for (const [indicator, keywords] of Object.entries(indicatorKeywords)) {
+      if (keywords.some((k) => lower.includes(k))) {
+        return indicator as SchoolEcosystemEvidence["indicator"];
+      }
+    }
+    return null;
   }
 }

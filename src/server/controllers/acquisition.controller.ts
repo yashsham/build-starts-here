@@ -14,6 +14,16 @@ import { parseJson, parseParams, parseQuery } from "../validators/http";
 import { paginationQuerySchema, runIdParamsSchema } from "../validators/common";
 import { createDiscoverySchema } from "../validators/discovery";
 import { importDatasetSchema } from "../validators/import";
+import { sourceIdToKind } from "../utils/commenter-identity";
+
+const COMPLETENESS_WEIGHTS: Record<string, number> = {
+  displayName: 20,
+  canonicalProfileUrl: 20,
+  currentRole: 20,
+  organization: 15,
+  location: 15,
+  professionalBackground: 10,
+};
 function readIdempotencyKey(context: Context<AppBindings>): string | null {
   const header = context.req.header("Idempotency-Key");
   if (header === undefined) return null;
@@ -167,12 +177,285 @@ export async function getDiscovery(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
+  const commenterExtraction = {
+    status: run.status as "pending" | "running" | "completed" | "partial" | "failed",
+    uniqueCommenters: run.counts.commenters,
+    relationships: run.counts.relationships,
+  };
+
   return context.json(
     {
-      data: run,
+      data: {
+        ...run,
+        commenterExtraction,
+      },
       meta: {
         requestId: context.get("requestId"),
         timestamp: new Date().toISOString(),
+      },
+    },
+    200,
+  );
+}
+
+/**
+ * Trigger commenter extraction for all discovered posts in a run.
+ */
+export async function extractCommenters(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const { id } = parseParams(context, runIdParamsSchema);
+
+  if (!container.supabase.configured) {
+    throw new DependencyError("Commenter extraction requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "POST /api/v1/acquisition/discovery/:id/commenters/extract",
+      },
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  const sourceKind = sourceIdToKind(run.sourceId);
+
+  const result = await container.commenterExtraction.extractCommentersForRun(
+    run.workspaceId,
+    run.id,
+    run.sourceId,
+    sourceKind,
+    container.config.providers.licensed?.providerId ?? null,
+  );
+
+  return context.json(
+    {
+      data: result,
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+      },
+    },
+    200,
+  );
+}
+
+/**
+ * Get a single commenter profile by ID for a discovery run.
+ *
+ * Returns structured profile details, available professional fields,
+ * provenance, completeness, and enrichment status.
+ */
+export async function getDiscoveryCommenter(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const params = parseParams(
+    context,
+    z.object({
+      id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+      profileId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    }),
+  );
+  const { id, profileId } = params;
+
+  if (!container.supabase.configured) {
+    throw new DependencyError("Commenter profile requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "GET /api/v1/acquisition/discovery/:id/commenters/:profileId",
+      },
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  const profile = await container.repositories.commenterProfiles.findById(profileId);
+  if (!profile) {
+    throw new NotFoundError(`Commenter profile "${profileId}" not found.`);
+  }
+
+  const relationships = await container.repositories.postCommenterRelationships.listByCommenter(
+    profileId,
+    { limit: 100, offset: 0 },
+  );
+
+  const postsResult = await container.repositories.discoveredPosts.listByRun(id, {
+    limit: 1000,
+    offset: 0,
+  });
+  const postMap = new Map(postsResult.items.map((p) => [p.id, p]));
+
+  const associatedPosts = relationships.items
+    .filter((r) => r.runId === id)
+    .map((r) => {
+      const post = postMap.get(r.postId);
+      return {
+        postId: r.postId,
+        postUrl: post?.canonicalUrl ?? null,
+        commentedAt: r.firstCommentAt ?? r.lastCommentAt ?? null,
+        extractionStatus: r.extractionStatus,
+      };
+    });
+
+  const missingFields = [
+    !profile.displayName && "displayName",
+    !profile.canonicalProfileUrl && "canonicalProfileUrl",
+    !profile.currentRole && "currentRole",
+    !profile.organization && "organization",
+    !profile.location && "location",
+  ].filter(Boolean) as string[];
+
+  const availableFields = [
+    profile.displayName && "displayName",
+    profile.headline && "headline",
+    profile.currentRole && "currentRole",
+    profile.organization && "organization",
+    profile.location && "location",
+    profile.providerProfileId && "providerProfileId",
+  ].filter(Boolean) as string[];
+
+  const totalWeight = Object.values(COMPLETENESS_WEIGHTS).reduce((sum, w) => sum + w, 0);
+  const availableWeight = availableFields.reduce(
+    (sum, f) => sum + (COMPLETENESS_WEIGHTS[f] ?? 0),
+    0,
+  );
+  const percentage = totalWeight > 0 ? Math.round((availableWeight / totalWeight) * 100) : 0;
+
+  return context.json(
+    {
+      data: {
+        id: profile.id,
+        identityKey: profile.identityKey,
+        identityKind: profile.identityKind,
+        canonicalProfileUrl: profile.canonicalProfileUrl,
+        displayName: profile.displayName,
+        headline: profile.headline,
+        currentRole: profile.currentRole,
+        organization: profile.organization,
+        location: profile.location,
+        providerProfileId: profile.providerProfileId,
+        associatedPosts,
+        completeness: {
+          percentage,
+          availableFields,
+          missingFields,
+          enrichmentStatus: "completed",
+          dataFreshness: profile.lastSeenAt ?? null,
+        },
+        enrichmentStatus: "completed",
+        lastEnrichedAt: profile.lastSeenAt ?? null,
+        provenance: profile.provenance,
+        firstSeenAt: profile.firstSeenAt,
+        lastSeenAt: profile.lastSeenAt,
+      },
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+      },
+    },
+    200,
+  );
+}
+
+/**
+ * Trigger AI analysis for all commenter profiles in a discovery run.
+ */
+export async function analyseProfiles(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const params = parseParams(
+    context,
+    z.object({
+      id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    }),
+  );
+  const { id } = params;
+
+  if (!container.supabase.configured) {
+    throw new DependencyError("AI analysis requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "POST /api/v1/acquisition/discovery/:id/analyse",
+      },
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  const result = await container.profileAnalysis.analyseProfilesForRun(
+    run.workspaceId,
+    run.id,
+    run.sourceId,
+    sourceIdToKind(run.sourceId),
+    container.config.providers.licensed?.providerId ?? null,
+  );
+
+  return context.json(
+    {
+      data: result,
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+      },
+    },
+    200,
+  );
+}
+
+/**
+ * Get analysis results for a discovery run.
+ */
+export async function getAnalysis(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const params = parseParams(
+    context,
+    z.object({
+      id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    }),
+  );
+  const { id } = params;
+
+  if (!container.supabase.configured) {
+    throw new DependencyError("Analysis results require a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "GET /api/v1/acquisition/discovery/:id/analysis",
+      },
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  const pagination = parseQuery(context, paginationQuerySchema);
+  const analyses = await container.repositories.profileAnalyses.listByRun(id, pagination);
+
+  return context.json(
+    {
+      data: {
+        runId: id,
+        analyses: analyses.items,
+        pagination: analyses.pagination,
+      },
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+        pagination: analyses.pagination,
       },
     },
     200,
@@ -219,6 +502,9 @@ export async function listDiscoveryPosts(
 
 /**
  * List commenters for a discovery run.
+ *
+ * Returns unique commenter count, commenter profile details, associated post
+ * IDs and URLs, extraction status, and source provenance. Paginated.
  */
 export async function listDiscoveryCommenters(
   context: Context<AppBindings>,
@@ -240,15 +526,76 @@ export async function listDiscoveryCommenters(
     ]);
   }
 
-  const result = await container.repositories.commenterProfiles.findByRun(id, pagination);
+  // 1. Commenter profiles for this run (paginated)
+  const profilesResult = await container.repositories.commenterProfiles.findByRun(id, pagination);
+  const commenterIds = new Set(profilesResult.items.map((p) => p.id));
+
+  // 2. All relationships for this run to build commenter → post associations
+  const relationshipsResult = await container.repositories.postCommenterRelationships.listByRun(
+    id,
+    { limit: 1000, offset: 0 },
+  );
+
+  // 3. All posts for this run to build postId → url map
+  const postsResult = await container.repositories.discoveredPosts.listByRun(id, {
+    limit: 1000,
+    offset: 0,
+  });
+  const postUrlById = new Map(postsResult.items.map((p) => [p.id, p.canonicalUrl ?? null]));
+
+  // Build commenter → associated posts
+  const postsByCommenter = new Map<
+    string,
+    Array<{
+      postId: string;
+      postUrl: string | null;
+      commentedAt: string | null;
+      extractionStatus: string;
+    }>
+  >();
+  for (const rel of relationshipsResult.items) {
+    if (!commenterIds.has(rel.commenterId)) continue;
+    let list = postsByCommenter.get(rel.commenterId);
+    if (!list) {
+      list = [];
+      postsByCommenter.set(rel.commenterId, list);
+    }
+    list.push({
+      postId: rel.postId,
+      postUrl: postUrlById.get(rel.postId) ?? null,
+      commentedAt: rel.firstCommentAt ?? rel.lastCommentAt ?? null,
+      extractionStatus: rel.extractionStatus,
+    });
+  }
+
+  const commenters = profilesResult.items.map((profile) => ({
+    id: profile.id,
+    identityKey: profile.identityKey,
+    identityKind: profile.identityKind,
+    canonicalProfileUrl: profile.canonicalProfileUrl,
+    displayName: profile.displayName,
+    headline: profile.headline,
+    currentRole: profile.currentRole,
+    organization: profile.organization,
+    location: profile.location,
+    providerProfileId: profile.providerProfileId,
+    provenance: profile.provenance,
+    associatedPosts: postsByCommenter.get(profile.id) ?? [],
+    extractionStatus: "complete",
+  }));
 
   return context.json(
     {
-      data: result,
+      data: {
+        runId: id,
+        uniqueCommenterCount: profilesResult.pagination.total,
+        commenters,
+        pagination: profilesResult.pagination,
+      },
       meta: {
         requestId: context.get("requestId"),
         timestamp: new Date().toISOString(),
-        pagination: result.pagination,
+        pagination: profilesResult.pagination,
       },
     },
     200,

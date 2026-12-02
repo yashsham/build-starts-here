@@ -97,6 +97,133 @@ Pipeline:
 9. Persist runs and posts via existing repositories
 10. Return structured results with completion status and warnings
 
+## Prompt 07 — Commenter Extraction Engine (done)
+
+Commenter Extraction Engine implemented:
+
+- `src/server/services/commenter-extraction.service.ts` — full commenter extraction pipeline with pagination, identity resolution, deduplication, and relationship persistence
+- `src/server/services/commenter-extraction.service.ts` — `CommenterExtractionService` orchestrates extraction across all discovered posts in a run
+- `src/server/controllers/discovery.controller.ts` — `POST /api/v1/discovery/:id/commenters/extract` triggers extraction; `GET /api/v1/discovery/:id/commenters` returns commenters with post associations; `GET /api/v1/discovery/:id` includes commenter extraction summary
+- `src/server/controllers/acquisition.controller.ts` — same endpoints under `/api/v1/acquisition/discovery/`
+- `src/server/routes/discovery.routes.ts` — routes wired for commenter extraction
+- `src/server/routes/acquisition.routes.ts` — routes wired for commenter extraction
+- `src/server/container.ts` — `CommenterExtractionService` instantiated and registered in `AppContainer`
+- `src/test/server/commenter-extraction.test.ts` — 13 new tests
+
+Pipeline:
+
+1. Load discovered posts for the discovery run (full pagination)
+2. Verify commenter-extraction capability of the selected provider
+3. Request commenters for each post with provider pagination (bounded concurrency)
+4. Validate and normalise commenter records (resolveCommenterIdentity)
+5. Resolve profile identity (URL > provider ID > provisional; never name-only)
+6. Deduplicate profiles across posts (in-memory Map + identity keys)
+7. Create or update profile records safely (fill-missing-only upsertMany)
+8. Persist every post-commenter relationship (idempotent createManyIfAbsent)
+9. Record extraction status and completeness per post and per run
+10. Return aggregated extraction results
+
+Identity priority:
+1. Stable authorised external profile ID (canonical LinkedIn URL)
+2. Canonical LinkedIn profile URL (normalised)
+3. Permitted provider-specific stable identifier
+4. Provisional name+organisation key (last resort, never destructive)
+
+Key guarantees:
+- One canonical profile record per commenter, multiple post associations preserved
+- Deduplication never removes post-commenter relationships
+- Partial extraction is never labeled complete
+- Missing values preserved as null; nothing inferred
+- All provider-specific operations stay inside provider adapters
+
+## Prompt 08 — Profile Enrichment & Normalisation Engine (done)
+
+Profile Enrichment Engine implemented:
+
+- `src/server/domain/value-objects/enrichment.ts` — enrichment value objects (statuses, field provenance, completeness, school-ecosystem evidence, IProfileEnrichmentProvider interface)
+- `src/server/services/profile-enrichment.service.ts` — `ProfileEnrichmentService` orchestrates enrichment across all commenter profiles in a run
+- `src/server/providers/demo-provider.adapter.ts` — demo provider implements `IProfileEnrichmentProvider` with `[DEMO DATA]` labelled enrichment
+- `src/server/domain/interfaces/providers.ts` — `ProviderCapabilities` extended with enrichment-specific fields (`supportedFields`, `authenticationRequired`, `sourceId`, `maxProfilesPerRequest`)
+- `src/server/controllers/discovery.controller.ts` — `GET /api/v1/discovery/:id/commenters/:profileId` returns structured profile with completeness and provenance
+- `src/server/controllers/acquisition.controller.ts` — same endpoint under `/api/v1/acquisition/discovery/`
+- `src/server/routes/discovery.routes.ts` — route wired for commenter profile lookup
+- `src/server/routes/acquisition.routes.ts` — route wired for commenter profile lookup
+- `src/server/container.ts` — `ProfileEnrichmentService` instantiated and registered in `AppContainer`
+- `src/test/server/profile-enrichment.test.ts` — 14 new tests
+
+Pipeline:
+
+1. Retrieve deduplicated commenter profiles for the run (full pagination)
+2. Check existing profile completeness; identify missing/outdated fields
+3. Skip profiles that are complete and fresh (staleness threshold: 24 hours)
+4. Query authorised enrichment provider if configured
+5. Validate and normalise returned fields (names, URLs, roles, organisations, locations)
+6. Attach field-level provenance (source, original value, normalised value, timestamp, verification status)
+7. Merge with existing profile (fill-missing-only; never overwrite better data)
+8. Calculate profile completeness percentage (configurable weights)
+9. Collect school-ecosystem evidence snippets (no automatic classification)
+10. Persist enrichment status and updated profile fields
+
+Identity priority (unchanged from Prompt 07):
+1. Canonical LinkedIn profile URL (normalised)
+2. Provider-specific stable profile ID
+3. Provisional name+organisation key (last resort)
+
+Key guarantees:
+- No unauthorised scraping or LinkedIn access
+- Never fabricates professional information
+- Never infers employment or school relationships without evidence
+- Never overwrites reliable data with weaker information
+- Missing data is never treated as negative relevance
+- Field-level provenance tracks source and verification status
+- School-ecosystem evidence is collected but never auto-classified
+- Post-commenter relationships are never modified or deleted
+- Stale profiles (>24 hours) are re-enriched; complete fresh profiles are skipped
+
+## Prompt 09 — AI Profile Analysis Engine (done)
+
+AI Profile Analysis Engine implemented:
+
+- `src/server/domain/value-objects/ai-analysis.ts` — analysis value objects (statuses, structured output, LLM provider interfaces, embedding provider interfaces, prompt registry contracts)
+- `src/server/services/analysis-prompts.ts` — versioned prompt registry (v1 system prompt + user prompt builder)
+- `src/server/services/analysis-schema.ts` — Zod validation schema for structured LLM output
+- `src/server/services/profile-analysis.service.ts` — `ProfileAnalysisService` orchestrates analysis pipeline with caching, fallback, and persistence
+- `src/server/providers/groq-llm.adapter.ts` — Groq LLM adapter (primary provider) with JSON mode
+- `src/server/providers/nvidia-llm.adapter.ts` — NVIDIA NIM LLM adapter (fallback provider)
+- `src/server/providers/embedding-provider.ts` — Embedding provider interface + no-op fallback
+- `src/server/config/env.ts` — `AiConfig` extended with `embedding` configuration
+- `src/server/controllers/discovery.controller.ts` — `POST /:id/analyse` and `GET /:id/analysis` endpoints
+- `src/server/controllers/acquisition.controller.ts` — same endpoints under `/acquisition/` prefix
+- `src/server/routes/discovery.routes.ts` — routes wired for analysis endpoints
+- `src/server/routes/acquisition.routes.ts` — routes wired for analysis endpoints
+- `src/server/container.ts` — `ProfileAnalysisService`, GroqLlmAdapter, NvidiaLlmAdapter instantiated and registered
+- `src/test/server/profile-analysis.test.ts` — 10 new tests
+
+Pipeline:
+
+1. Retrieve commenter profiles for the run (full pagination)
+2. Check existing analyses; skip completed and fresh analyses (staleness: 24 hours)
+3. Check in-memory cache by input fingerprint (SHA-256 of profile data + prompt version)
+4. Prepare structured analysis input from profile + school-ecosystem evidence
+5. Call LLM provider (Groq primary, NVIDIA NIM fallback) with JSON mode
+6. Validate structured output against Zod schema
+7. Convert validated output to ProfileAssessment
+8. Persist analysis via ProfileAnalysisRepository
+9. Cache result in memory for subsequent calls
+10. Return aggregated results with per-profile status
+
+Key guarantees:
+- No keyword-only classification — LLM evaluates context, experience, relationships
+- No fabricated professional claims — model works from supplied evidence only
+- No unsupported model assumptions — providers verified before use
+- No exposed credentials — API keys read from configuration only
+- No unnecessary LLM calls — caching by input fingerprint, skip fresh analyses
+- Preserve source evidence and provenance — analysis separate from CommenterProfile
+- Clearly distinguish LLM classification from embedding similarity
+- AI analysis independent of final ranking (Prompt 10)
+- Provider fallback: Groq primary, NVIDIA NIM fallback
+- Embeddings: no-op when not configured; structured LLM classification used instead
+
 ## Phase 6 — Hardening (next)
 
 - Rate limiting and payload size limits at the Worker edge.

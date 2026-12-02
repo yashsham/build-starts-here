@@ -21,6 +21,14 @@ export interface AiProviderConfig {
 export interface AiConfig {
   groq: AiProviderConfig;
   nvidia: AiProviderConfig;
+  embedding: {
+    enabled: boolean;
+    providerId: string | null;
+    modelId: string | null;
+    baseUrl: string | null;
+    dimensions: number | null;
+    apiKey: string | null;
+  };
   gatewayUrl: string | null;
   gatewayToken: string | null;
 }
@@ -94,6 +102,11 @@ export const CONFIG_ENV_KEYS = [
   "LICENSED_PROVIDER_ID",
   "LICENSED_PROVIDER_BASE_URL",
   "LICENSED_PROVIDER_API_KEY",
+  "EMBEDDING_PROVIDER_ID",
+  "EMBEDDING_MODEL_ID",
+  "EMBEDDING_BASE_URL",
+  "EMBEDDING_DIMENSIONS",
+  "EMBEDDING_API_KEY",
 ] as const;
 
 const envSchema = z.object({
@@ -114,6 +127,12 @@ const envSchema = z.object({
   NVIDIA_API_KEY: z.string().min(1).optional(),
   NVIDIA_BASE_URL: z.string().url().default("https://integrate.api.nvidia.com/v1"),
   NVIDIA_MODEL: z.string().min(1).default("meta/llama-3.1-70b-instruct"),
+
+  EMBEDDING_PROVIDER_ID: z.string().min(1).optional(),
+  EMBEDDING_MODEL_ID: z.string().min(1).optional(),
+  EMBEDDING_BASE_URL: z.string().url().optional(),
+  EMBEDDING_DIMENSIONS: z.string().optional(),
+  EMBEDDING_API_KEY: z.string().min(1).optional(),
 
   AI_GATEWAY_URL: z.string().url().optional(),
   AI_GATEWAY_TOKEN: z.string().min(1).optional(),
@@ -313,6 +332,14 @@ export function loadConfig(bindings?: unknown, options: LoadConfigOptions = {}):
         apiKey: data.NVIDIA_API_KEY ?? null,
         baseUrl: data.NVIDIA_BASE_URL,
         model: data.NVIDIA_MODEL,
+      },
+      embedding: {
+        enabled: Boolean(data.NVIDIA_API_KEY && data.EMBEDDING_MODEL_ID),
+        providerId: data.EMBEDDING_PROVIDER_ID ?? null,
+        modelId: data.EMBEDDING_MODEL_ID ?? null,
+        baseUrl: data.EMBEDDING_BASE_URL ?? null,
+        dimensions: data.EMBEDDING_DIMENSIONS ? Number(data.EMBEDDING_DIMENSIONS) : null,
+        apiKey: data.EMBEDDING_API_KEY ?? null,
       },
       gatewayUrl: data.AI_GATEWAY_URL ?? null,
       gatewayToken: data.AI_GATEWAY_TOKEN ?? null,

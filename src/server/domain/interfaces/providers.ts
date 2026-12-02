@@ -7,6 +7,14 @@ export interface ProviderCapabilities {
   pagination: "cursor" | "offset" | "none" | "unknown";
   completenessReporting: boolean;
   maxPageSize: number | null;
+  /** Fields this provider can enrich (only meaningful when profileEnrichment is supported/unknown). */
+  supportedFields?: string[];
+  /** Whether the provider requires authentication. */
+  authenticationRequired?: boolean;
+  /** Source ID for enrichment provider capabilities. */
+  sourceId?: string;
+  /** Maximum profiles per enrichment request. */
+  maxProfilesPerRequest?: number | null;
 }
 
 export interface ProviderRequestContext {
