@@ -5,6 +5,7 @@ import { handleError } from "./middleware/error-handler";
 import { requestId } from "./middleware/request-id";
 import { requestLogger } from "./middleware/request-logger";
 import { requestTimeout } from "./middleware/request-timeout";
+import { createAuthMiddleware, createOptionalAuthMiddleware } from "./middleware/auth";
 import { discoveryRoutes } from "./routes/discovery.routes";
 import { healthRoutes } from "./routes/health.routes";
 import { openApiRoutes } from "./routes/openapi.routes";
@@ -24,11 +25,21 @@ export function createApiApp(container: AppContainer): Hono<AppBindings> {
   app.use("*", requestLogger(container.logger));
   app.use("*", requestTimeout(container.config.requestTimeoutMs));
 
+  // Public routes - no authentication required
   app.route("/health", healthRoutes(container));
+  app.route("/openapi.json", openApiRoutes());
+
+  // Optional auth for sources (works with or without auth)
+  const optionalAuth = createOptionalAuthMiddleware(container.config.supabase);
+  app.use("/sources*", optionalAuth);
   app.route("/sources", sourcesRoutes(container));
+
+  // Authenticated routes - require valid session
+  const authMiddleware = createAuthMiddleware(container.config.supabase);
+  app.use("/discovery*", authMiddleware);
+  app.use("/acquisition*", authMiddleware);
   app.route("/discovery", discoveryRoutes(container));
   app.route("/acquisition", acquisitionRoutes(container));
-  app.route("/openapi.json", openApiRoutes());
 
   app.notFound((context) =>
     context.json(

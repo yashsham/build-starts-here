@@ -17,6 +17,7 @@ import { EmbeddingService } from "./services/embedding.service";
 import { HybridSemanticEvaluationService } from "./services/hybrid-semantic-evaluation.service";
 import { RankingService } from "./services/ranking-service";
 import { RelevanceScoringService } from "./services/relevance-scoring-service";
+import { ExportService } from "./services/export-service";
 import { DemoProviderAdapter } from "./providers/demo-provider.adapter";
 import { ManualUrlsAdapter } from "./providers/manual-urls.adapter";
 import { UploadProviderAdapter } from "./providers/upload-provider.adapter";
@@ -42,6 +43,7 @@ export interface AppContainer {
   readonly semanticEvaluation: HybridSemanticEvaluationService;
   readonly relevanceScoring: RelevanceScoringService;
   readonly ranking: RankingService;
+  readonly exportService: ExportService;
   readonly postDiscovery: PostDiscoveryService;
   readonly normalisation: NormalisationService;
   readonly health: HealthService;
@@ -236,6 +238,21 @@ export function createContainer(
     discoveredPosts: repositories.discoveredPosts,
   });
 
+  // Instantiate export service
+  const exportService = new ExportService(
+    supabase,
+    clock,
+    {
+      discoveryRuns: repositories.discoveryRuns,
+      commenterProfiles: repositories.commenterProfiles,
+      discoveredPosts: repositories.discoveredPosts,
+      postCommenterRelationships: repositories.postCommenterRelationships,
+      profileAnalyses: repositories.profileAnalyses,
+      relevanceScores: repositories.relevanceScores,
+      exportRecords: repositories.exportRecords,
+    },
+  );
+
   // Instantiate post discovery service with search providers only
   const postDiscovery = new PostDiscoveryService(
     config,
@@ -261,6 +278,7 @@ export function createContainer(
     semanticEvaluation,
     relevanceScoring,
     ranking,
+    exportService,
     postDiscovery,
     normalisation,
     health: new HealthService(config, supabase, clock),

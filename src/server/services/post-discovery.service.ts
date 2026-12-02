@@ -373,6 +373,7 @@ export class PostDiscoveryService {
     phrase: string,
     requestedPostLimit = MAX_POSTS_PER_RUN,
     idempotencyKey?: string,
+    userId?: string,
   ): Promise<{
     runId: string;
     phrase: string;
@@ -426,6 +427,7 @@ export class PostDiscoveryService {
     const run: DiscoveryRun = {
       id: runId,
       workspaceId,
+      userId: userId ?? null,
       phrase: normalisedPhrase,
       sourceId: sourceConfig.sourceId,
       status: "running",

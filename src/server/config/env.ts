@@ -53,6 +53,7 @@ export interface AppConfig {
   supabase: SupabaseConfig | null;
   ai: AiConfig;
   providers: ProviderConfig;
+  skipJwtVerification?: boolean;
 }
 
 export interface ConfigSummary {

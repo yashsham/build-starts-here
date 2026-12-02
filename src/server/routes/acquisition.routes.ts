@@ -18,6 +18,9 @@ import {
   importDataset,
   validateManualUrls,
   verifyProviders,
+  createExport,
+  getExport,
+  downloadExport,
 } from "../controllers/acquisition.controller";
 
 export function acquisitionRoutes(container: AppContainer): Hono<AppBindings> {
@@ -36,6 +39,9 @@ export function acquisitionRoutes(container: AppContainer): Hono<AppBindings> {
   routes.get("/discovery/:id/analysis", (context) => getAnalysis(context, container));
   routes.get("/discovery/:id/results", (context) => getDiscoveryResults(context, container));
   routes.get("/discovery/:id/rankings", (context) => getRankings(context, container));
+  routes.post("/discovery/:id/export", (context) => createExport(context, container));
+  routes.get("/discovery/:id/export", (context) => getExport(context, container));
+  routes.get("/discovery/:id/export/download", (context) => downloadExport(context, container));
 
   // Import
   routes.post("/import", (context) => importDataset(context, container));

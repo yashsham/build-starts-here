@@ -5,5 +5,14 @@
 export interface AppBindings {
   Variables: {
     requestId: string;
+    auth: AuthContext;
+    workspaceId: string;
   };
+}
+
+/** Authenticated user context attached to request. */
+export interface AuthContext {
+  userId: string;
+  email: string | null;
+  workspaceId: string;
 }

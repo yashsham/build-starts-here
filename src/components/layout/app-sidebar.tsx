@@ -10,14 +10,17 @@ import {
   Settings2,
   Target,
   type LucideIcon,
+  User,
 } from "lucide-react";
 import logoAsset from "@/assets/edxso-logo.png.asset.json";
+import { useAuth } from "@/lib/auth";
 
 export interface NavItem {
   title: string;
   to: string;
   icon: LucideIcon;
   group: "Workspace" | "Data" | "Account";
+  requiresAuth?: boolean;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -60,12 +63,16 @@ export function AppSidebar({
 }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const groups = ["Workspace", "Data", "Account"] as const;
+  const { user } = useAuth();
 
   return (
     <div className="flex h-full flex-col justify-between">
       <nav aria-label="Main navigation" className="flex flex-col gap-6 px-3 py-5">
         {groups.map((group) => {
           const items = NAV_ITEMS.filter((item) => item.group === group);
+          // Filter out auth-required items if not authenticated
+          const visibleItems = items.filter((item) => !item.requiresAuth || user);
+          if (visibleItems.length === 0) return null;
           return (
             <div key={group}>
               {!collapsed ? (
@@ -74,7 +81,7 @@ export function AppSidebar({
                 </p>
               ) : null}
               <div className="space-y-1">
-                {items.map((item) => {
+                {visibleItems.map((item) => {
                   const active = pathname === item.to;
                   const Icon = item.icon;
                   return (
@@ -106,19 +113,33 @@ export function AppSidebar({
       </nav>
 
       <div className={`border-t border-border p-3 ${collapsed ? "px-2" : ""}`}>
-        <div
-          className={`flex items-center gap-2.5 rounded-lg bg-muted/50 p-2.5 ${
-            collapsed ? "justify-center p-2" : ""
-          }`}
-        >
-          <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
-          {!collapsed ? (
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-foreground">Local Session Store</p>
-              <p className="truncate text-[10px] text-muted-foreground">Browser Memory Active</p>
+        {user ? (
+          <div className="flex items-center gap-2.5 rounded-lg bg-muted/50 p-2.5">
+            <div className="grid size-8 place-items-center rounded-full bg-primary/10">
+              <User className="size-4 text-primary" />
             </div>
-          ) : null}
-        </div>
+            {!collapsed ? (
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-foreground truncate">{user.email ?? "User"}</p>
+                <p className="truncate text-[10px] text-muted-foreground">{user.workspaceId}</p>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div
+            className={`flex items-center gap-2.5 rounded-lg bg-muted/50 p-2.5 ${
+              collapsed ? "justify-center p-2" : ""
+            }`}
+          >
+            <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+            {!collapsed ? (
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-foreground">Local Session Store</p>
+                <p className="truncate text-[10px] text-muted-foreground">Browser Memory Active</p>
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
     </div>
   );

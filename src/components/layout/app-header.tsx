@@ -1,6 +1,8 @@
-import { Link } from "@tanstack/react-router";
-import { Bell, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, Sparkles } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Bell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, Sparkles, User, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { useAuth } from "@/lib/auth";
 
 interface AppHeaderProps {
   title: string;
@@ -17,6 +19,14 @@ export function AppHeader({
   onToggleCollapse,
   onOpenMobile,
 }: AppHeaderProps) {
+  const { user, signOut } = useAuth();
+  const navigate = useNavigate();
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate({ to: "/login" });
+  };
+
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-background/90 px-4 backdrop-blur-md sm:px-6 lg:px-8">
       <div className="flex min-w-0 items-center gap-3">
@@ -76,12 +86,39 @@ export function AppHeader({
           <Bell className="size-4" />
         </Link>
 
-        <div className="flex items-center gap-2 border-l border-border pl-3">
-          <span className="grid size-8 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-            ED
-          </span>
-          <span className="hidden text-xs font-medium text-foreground sm:inline">Workspace</span>
-        </div>
+        {user ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="relative h-9 w-9 rounded-full">
+                <div className="grid size-8 place-items-center rounded-full bg-primary/10">
+                  <User className="size-4 text-primary" />
+                </div>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-56" align="end" forceMount>
+              <div className="p-2 border-b">
+                <p className="text-sm font-medium truncate">{user.email ?? "User"}</p>
+                <p className="text-xs text-muted-foreground truncate">{user.workspaceId}</p>
+              </div>
+              <DropdownMenuItem onClick={() => navigate({ to: "/settings" })}>
+                <ShieldCheck className="size-4 mr-2" />
+                Settings
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleSignOut} className="text-destructive focus:text-destructive">
+                <LogOut className="size-4 mr-2" />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <div className="flex items-center gap-2 border-l border-border pl-3">
+            <span className="grid size-8 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+              ED
+            </span>
+            <span className="hidden text-xs font-medium text-foreground sm:inline">Workspace</span>
+          </div>
+        )}
       </div>
     </header>
   );
