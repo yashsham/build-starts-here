@@ -165,7 +165,16 @@ export interface IEmbeddingProvider {
   readonly modelId: string;
   readonly dimensions: number;
   readonly enabled: boolean;
-  embed(texts: readonly string[], context: { requestId: string; signal?: AbortSignal }): Promise<{ vectors: number[][]; modelId: string; dimensions: number }>;
+  embed(
+    texts: readonly string[],
+    context: { requestId: string; signal?: AbortSignal },
+  ): Promise<{
+    vectors: number[][];
+    modelId: string;
+    dimensions: number;
+    tokensUsed: number | null;
+    latencyMs: number;
+  }>;
   verify(): Promise<{ verified: boolean; message: string }>;
 }
 

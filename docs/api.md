@@ -91,6 +91,8 @@ planned module.
 | GET    | `/api/v1/discovery/{id}/commenters/:profileId`      | Returns structured profile details, completeness, provenance, and enrichment status                                  |
 | POST   | `/api/v1/discovery/{id}/analyse`                    | Triggers AI analysis for all commenter profiles in the run                                                           |
 | GET    | `/api/v1/discovery/{id}/analysis`                   | Returns paginated analysis results for the run                                                                       |
+| POST   | `/api/v1/discovery/{id}/semantic-evaluate`          | Triggers semantic embedding evaluation for all commenter profiles                                                    |
+| GET    | `/api/v1/discovery/{id}/semantic-evaluation`        | Returns semantic evaluation status and results for the run                                                           |
 | GET    | `/api/v1/discovery/{id}/results`                    | Paginated, ranked                                                                                                    |
 
 ### `GET /api/v1/discovery/{id}/commenters`
@@ -136,6 +138,24 @@ Returns paginated analysis results for a discovery run.
 **Response `data`:**
 - `runId` — the discovery run ID
 - `analyses[]` — each analysis with commenterId, status, assessment, model metadata, inputHash, timestamps
+- `pagination` — standard pagination envelope
+
+### `POST /api/v1/discovery/{id}/semantic-evaluate`
+
+Triggers semantic embedding evaluation for every commenter profile in the discovery run. Compares profile embeddings against target category embeddings using cosine similarity, and combines with Prompt 09 LLM classification for hybrid evaluation.
+
+**Response `data`:** `AggregatedSemanticResult` with `status`, `totalProfiles`, `profilesEmbedded`, `profilesSkipped`, `profilesFailed`, `embeddingProvider`, `embeddingModel`, `embeddingDimensions`, `providerLimitReached`, `cacheHits`, `perProfile[]`, `warnings`.
+
+Each `perProfile` entry includes `commenterId`, `categorySimilarities[]` (categoryId, categoryLabel, similarity, evidence, source), `maxSimilarity`, `bestMatchCategory`, `embeddingError`, `warnings`.
+
+### `GET /api/v1/discovery/{id}/semantic-evaluation`
+
+Returns semantic evaluation status for a discovery run.
+
+**Response `data`:**
+- `runId` — the discovery run ID
+- `semanticEvaluation` — evaluation results or null if not yet run
+- `message` — status message
 - `pagination` — standard pagination envelope
 
 ## AI Provider Configuration

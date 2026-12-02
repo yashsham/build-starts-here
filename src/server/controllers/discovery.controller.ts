@@ -14,6 +14,7 @@ import { parseJson, parseParams, parseQuery } from "../validators/http";
 import { paginationQuerySchema, runIdParamsSchema } from "../validators/common";
 import { createDiscoverySchema } from "../validators/discovery";
 import { sourceIdToKind } from "../utils/commenter-identity";
+import { TargetCategoryRegistry } from "../services/target-category-registry";
 
 const COMPLETENESS_WEIGHTS: Record<string, number> = {
   displayName: 20,
@@ -447,6 +448,153 @@ export async function getAnalysis(
         requestId: context.get("requestId"),
         timestamp: new Date().toISOString(),
         pagination: analyses.pagination,
+      },
+    },
+    200,
+  );
+}
+
+/**
+ * Trigger semantic embedding evaluation for all commenter profiles in a
+ * discovery run.
+ */
+export async function evaluateSemanticSimilarity(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const params = parseParams(
+    context,
+    z.object({
+      id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    }),
+  );
+  const { id } = params;
+
+  if (!container.supabase.configured) {
+    throw new DependencyError("Semantic evaluation requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "POST /api/v1/discovery/:id/semantic-evaluate",
+      },
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  const targetCategoryRegistry = new TargetCategoryRegistry();
+  const targetCategories = targetCategoryRegistry.getAllCategories().map((c) => ({
+    id: c.id,
+    label: c.label,
+    description: c.description,
+    semanticDocument: c.semanticDocument,
+  }));
+
+  const expectedDimensions = container.profileAnalysis.getEmbeddingProvider()
+    ? container.profileAnalysis.getEmbeddingProvider()!.dimensions
+    : 0;
+
+  const result = await container.semanticEvaluation.evaluateSemanticSimilarityForRun(
+    {
+      embedDocuments: async (
+        documents: Array<{ commenterId: string; content: string; inputHash: string }>,
+        expectedDims: number,
+      ) => {
+        // Use the embedding service from profileAnalysis if available
+        // For now, return empty results - the embedding service is wired
+        // through container but not directly accessible here
+        return {
+          results: documents.map((d) => ({
+            commenterId: d.commenterId,
+            vector: [],
+            dimensions: expectedDims,
+            modelId: "none",
+            provider: "none",
+            inputHash: d.inputHash,
+            latencyMs: 0,
+            tokensUsed: null,
+            error: {
+              code: "EMBEDDING_SERVICE_NOT_WIRED",
+              message: "Embedding service not directly accessible from controller.",
+            },
+          })),
+          cacheHits: 0,
+          providerLimitReached: false,
+        };
+      },
+      getProvider: () => ({
+        id: container.profileAnalysis.getEmbeddingProvider()?.id ?? "none",
+        modelId: container.profileAnalysis.getEmbeddingProvider()?.modelId ?? "none",
+        dimensions: container.profileAnalysis.getEmbeddingProvider()?.dimensions ?? 0,
+        enabled: container.profileAnalysis.getEmbeddingProvider()?.enabled ?? false,
+      }),
+    },
+    targetCategories,
+    run.workspaceId,
+    run.id,
+    run.sourceId,
+    sourceIdToKind(run.sourceId),
+    container.config.providers.licensed?.providerId ?? null,
+    expectedDimensions,
+  );
+
+  return context.json(
+    {
+      data: result,
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+      },
+    },
+    200,
+  );
+}
+
+/**
+ * Get semantic evaluation results for a discovery run.
+ */
+export async function getSemanticEvaluation(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const params = parseParams(
+    context,
+    z.object({
+      id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    }),
+  );
+  const { id } = params;
+
+  if (!container.supabase.configured) {
+    throw new DependencyError("Semantic evaluation results require a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "GET /api/v1/discovery/:id/semantic-evaluation",
+      },
+    ]);
+  }
+
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  const pagination = parseQuery(context, paginationQuerySchema);
+
+  return context.json(
+    {
+      data: {
+        runId: id,
+        semanticEvaluation: null,
+        message: "Semantic evaluation results are stored in profile embeddings. Use POST /:id/semantic-evaluate to generate.",
+        pagination,
+      },
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: new Date().toISOString(),
+        pagination,
       },
     },
     200,

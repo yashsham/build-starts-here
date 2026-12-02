@@ -12,6 +12,8 @@ import {
   getDiscoveryResults,
   analyseProfiles,
   getAnalysis,
+  evaluateSemanticSimilarity,
+  getSemanticEvaluation,
 } from "../controllers/discovery.controller";
 
 export function discoveryRoutes(container: AppContainer): Hono<AppBindings> {
@@ -24,6 +26,8 @@ export function discoveryRoutes(container: AppContainer): Hono<AppBindings> {
   routes.get("/:id/commenters/:profileId", (context) => getDiscoveryCommenter(context, container));
   routes.post("/:id/commenters/extract", (context) => extractCommenters(context, container));
   routes.post("/:id/analyse", (context) => analyseProfiles(context, container));
+  routes.post("/:id/semantic-evaluate", (context) => evaluateSemanticSimilarity(context, container));
+  routes.get("/:id/semantic-evaluation", (context) => getSemanticEvaluation(context, container));
   routes.get("/:id/analysis", (context) => getAnalysis(context, container));
   routes.get("/:id/results", (context) => getDiscoveryResults(context));
 

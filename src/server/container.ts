@@ -11,6 +11,10 @@ import { ProfileEnrichmentService } from "./services/profile-enrichment.service"
 import { ProfileAnalysisService } from "./services/profile-analysis.service";
 import { PostDiscoveryService } from "./services/post-discovery.service";
 import { NormalisationService } from "./services/normalisation.service";
+import { SemanticDocumentBuilder } from "./services/semantic-document-builder";
+import { TargetCategoryRegistry } from "./services/target-category-registry";
+import { EmbeddingService } from "./services/embedding.service";
+import { HybridSemanticEvaluationService } from "./services/hybrid-semantic-evaluation.service";
 import { DemoProviderAdapter } from "./providers/demo-provider.adapter";
 import { ManualUrlsAdapter } from "./providers/manual-urls.adapter";
 import { UploadProviderAdapter } from "./providers/upload-provider.adapter";
@@ -33,6 +37,7 @@ export interface AppContainer {
   readonly commenterExtraction: CommenterExtractionService;
   readonly profileEnrichment: ProfileEnrichmentService;
   readonly profileAnalysis: ProfileAnalysisService;
+  readonly semanticEvaluation: HybridSemanticEvaluationService;
   readonly postDiscovery: PostDiscoveryService;
   readonly normalisation: NormalisationService;
   readonly health: HealthService;
@@ -159,6 +164,32 @@ export function createContainer(
     },
   );
 
+  // Instantiate semantic evaluation service with embedding provider
+  const semanticDocumentBuilder = new SemanticDocumentBuilder();
+  const targetCategoryRegistry = new TargetCategoryRegistry();
+  const embeddingService = new EmbeddingService(
+    supabase,
+    embeddingProvider,
+    {
+      maxConcurrency: 3,
+      timeoutMs: config.requestTimeoutMs,
+      maxRetries: 3,
+      cacheEnabled: true,
+    },
+  );
+  const semanticEvaluation = new HybridSemanticEvaluationService(
+    supabase,
+    {
+      discoveryRuns: repositories.discoveryRuns,
+      commenterProfiles: repositories.commenterProfiles,
+      profileAnalyses: repositories.profileAnalyses,
+    },
+    {
+      maxConcurrency: 3,
+      timeoutMs: config.requestTimeoutMs,
+    },
+  );
+
   // Instantiate post discovery service with search providers only
   const postDiscovery = new PostDiscoveryService(
     config,
@@ -181,6 +212,7 @@ export function createContainer(
     commenterExtraction,
     profileEnrichment,
     profileAnalysis,
+    semanticEvaluation,
     postDiscovery,
     normalisation,
     health: new HealthService(config, supabase, clock),

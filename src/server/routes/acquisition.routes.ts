@@ -12,6 +12,8 @@ import {
   getDiscoveryResults,
   analyseProfiles,
   getAnalysis,
+  evaluateSemanticSimilarity,
+  getSemanticEvaluation,
   importDataset,
   validateManualUrls,
   verifyProviders,
@@ -28,6 +30,8 @@ export function acquisitionRoutes(container: AppContainer): Hono<AppBindings> {
   routes.get("/discovery/:id/commenters/:profileId", (context) => getDiscoveryCommenter(context, container));
   routes.post("/discovery/:id/commenters/extract", (context) => extractCommenters(context, container));
   routes.post("/discovery/:id/analyse", (context) => analyseProfiles(context, container));
+  routes.post("/discovery/:id/semantic-evaluate", (context) => evaluateSemanticSimilarity(context, container));
+  routes.get("/discovery/:id/semantic-evaluation", (context) => getSemanticEvaluation(context, container));
   routes.get("/discovery/:id/analysis", (context) => getAnalysis(context, container));
   routes.get("/discovery/:id/results", (context) => getDiscoveryResults(context));
 

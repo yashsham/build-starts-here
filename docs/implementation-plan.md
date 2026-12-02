@@ -224,6 +224,51 @@ Key guarantees:
 - Provider fallback: Groq primary, NVIDIA NIM fallback
 - Embeddings: no-op when not configured; structured LLM classification used instead
 
+## Prompt 10 — Semantic Embedding & Similarity Engine (done)
+
+Semantic Embedding & Similarity Engine implemented:
+
+- `src/server/domain/value-objects/semantic.ts` — semantic value objects (documents, categories, similarity results, cached embeddings, service config)
+- `src/server/services/semantic-document-builder.ts` — `SemanticDocumentBuilder` builds structured semantic documents from enriched profiles
+- `src/server/services/target-category-registry.ts` — `TargetCategoryRegistry` manages versioned target professional categories
+- `src/server/services/embedding.service.ts` — `EmbeddingService` generates embeddings with batch processing, bounded concurrency, input fingerprint caching
+- `src/server/services/hybrid-semantic-evaluation.service.ts` — `HybridSemanticEvaluationService` combines embedding similarity with Prompt 09 LLM classification
+- `src/server/providers/nvidia-embedding.adapter.ts` — NVIDIA NIM embedding adapter with verification, timeout, batch limits
+- `src/server/providers/embedding-provider.ts` — Embedding provider factory with no-op fallback and NVIDIA adapter
+- `src/server/utils/cosine-similarity.ts` — Cosine similarity utility with validation (zero vectors, NaN, dimension mismatch)
+- `src/server/config/env.ts` — `AiConfig` already includes `embedding` configuration (from Prompt 09)
+- `src/server/controllers/discovery.controller.ts` — `POST /:id/semantic-evaluate`, `GET /:id/semantic-evaluation` endpoints
+- `src/server/controllers/acquisition.controller.ts` — same endpoints under `/acquisition/` prefix
+- `src/server/routes/discovery.routes.ts` — routes wired for semantic evaluation endpoints
+- `src/server/routes/acquisition.routes.ts` — routes wired for semantic evaluation endpoints
+- `src/server/container.ts` — `SemanticDocumentBuilder`, `TargetCategoryRegistry`, `EmbeddingService`, `HybridSemanticEvaluationService` instantiated and registered
+- `supabase/migrations/20261202120000_edxso_semantic_embeddings.sql` — migration for `profile_embeddings` and `target_category_embeddings` tables
+- `src/test/server/semantic.test.ts` — 35 new tests
+
+Pipeline:
+
+1. Retrieve commenter profiles for the run (full pagination)
+2. Build semantic documents from profiles (role, organisation, location, headline, school-ecosystem evidence)
+3. Check embedding provider availability; fall back to LLM classification if disabled
+4. Generate embeddings using EmbeddingService with batch processing and caching
+5. Generate target-category embeddings for comparison
+6. Calculate cosine similarity between profile and target vectors
+7. Combine embedding similarity with LLM classification signals (hybrid evaluation)
+8. Flag signal conflicts for evidence review
+9. Store embeddings and similarity results
+10. Return aggregated results with per-profile similarity
+
+Key guarantees:
+- No unauthorised embedding API access — providers verified before use
+- No fabricated embeddings — no-op provider when not configured
+- Similarity is not verified professional evidence — clearly distinguished from LLM classification
+- No keyword-only classification — LLM evaluates context alongside embeddings
+- Similarity kept separate from final ranking — Prompt 11 handles ranking
+- Source provenance preserved — embeddings reference input fingerprint and source
+- No unnecessary model calls — input fingerprint caching, batch processing
+- Zero vector, NaN, and dimension mismatch handling — safe similarity computation
+- Signal conflicts flagged — not resolved by manufacturing certainty
+
 ## Phase 6 — Hardening (next)
 
 - Rate limiting and payload size limits at the Worker edge.

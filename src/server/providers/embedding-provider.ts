@@ -1,15 +1,17 @@
 /**
- * Embedding Provider Interface and Fallback — Prompt 09.
+ * Embedding Provider Factory — Prompt 10.
  *
- * Defines the IEmbeddingProvider interface and provides a no-op
- * implementation when no embedding provider is configured.
+ * Exports the NoopEmbeddingProvider fallback and the NVIDIA NIM embedding
+ * adapter. Creates the appropriate provider from configuration.
  *
- * When embeddings are unavailable, the analysis service falls back to
- * structured LLM classification through Groq. It does not silently
- * substitute keyword matching.
+ * When no embedding provider is configured, the no-op provider is returned
+ * and the service falls back to structured LLM classification through Groq.
+ * It does not silently substitute keyword matching.
  */
 
 import type { IEmbeddingProvider } from "../domain/value-objects/ai-analysis";
+import type { AiProviderConfig } from "../config/env";
+import { NvidiaEmbeddingAdapter } from "./nvidia-embedding.adapter";
 
 /**
  * No-op embedding provider. Used when no embedding provider is configured.
@@ -21,12 +23,17 @@ export class NoopEmbeddingProvider implements IEmbeddingProvider {
   readonly dimensions = 0;
   readonly enabled = false;
 
-  async embed(): Promise<{
+  async embed(
+    _texts: readonly string[],
+    _context: { requestId: string; signal?: AbortSignal },
+  ): Promise<{
     vectors: number[][];
     modelId: string;
     dimensions: number;
+    tokensUsed: number | null;
+    latencyMs: number;
   }> {
-    return { vectors: [], modelId: "none", dimensions: 0 };
+    return { vectors: [], modelId: "none", dimensions: 0, tokensUsed: null, latencyMs: 0 };
   }
 
   async verify(): Promise<{ verified: boolean; message: string }> {
@@ -39,7 +46,8 @@ export class NoopEmbeddingProvider implements IEmbeddingProvider {
 
 /**
  * Creates an embedding provider from configuration. Returns a no-op
- * provider when no embedding provider is configured.
+ * provider when no embedding provider is configured or when required
+ * fields are missing.
  */
 export function createEmbeddingProvider(
   enabled: boolean,
@@ -53,9 +61,20 @@ export function createEmbeddingProvider(
     return new NoopEmbeddingProvider();
   }
 
-  // A real embedding provider adapter would be instantiated here based on
-  // providerId. Currently no embedding provider adapters are implemented;
-  // the no-op fallback is returned and the service uses structured LLM
-  // classification instead.
+  if (providerId === "nvidia") {
+    return new NvidiaEmbeddingAdapter(
+      {
+        model: modelId,
+        baseUrl,
+        apiKey,
+        enabled: true,
+      } as unknown as AiProviderConfig,
+      dimensions ?? null,
+    );
+  }
+
+  // Unknown provider ID: fall back to no-op rather than inventing an adapter.
   return new NoopEmbeddingProvider();
 }
+
+export { NvidiaEmbeddingAdapter };
