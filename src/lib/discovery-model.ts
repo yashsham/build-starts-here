@@ -1,10 +1,15 @@
 export type SourceType =
-  | "authorized-provider"
-  | "linkedin-urls"
-  | "uploaded-dataset"
-  | "demo-dataset";
+  "authorized-provider" | "linkedin-urls" | "uploaded-dataset" | "demo-dataset";
 
-export type StageStatus = "completed" | "partial" | "pending" | "blocked";
+export type StageStatus = "completed" | "partial" | "pending" | "blocked" | "running" | "failed";
+
+export interface ActivityLogEntry {
+  id: string;
+  timestamp: string;
+  stage: string;
+  message: string;
+  level: "info" | "success" | "warning" | "error";
+}
 
 export interface DiscoveryPost {
   id: string;
@@ -51,7 +56,7 @@ export interface DiscoveryRun {
   id: string;
   phrase: string;
   source: SourceType;
-  status: "complete" | "partial" | "awaiting-source";
+  status: "complete" | "partial" | "awaiting-source" | "running" | "failed";
   createdAt: string;
   postsCount: number;
   commentersCount: number;
@@ -60,6 +65,7 @@ export interface DiscoveryRun {
   data: DiscoveryDataset | null;
   sourceUrls: string[];
   note: string;
+  logs?: ActivityLogEntry[];
 }
 
 export const DEFAULT_PHRASE = "K12 B2B Sales";
@@ -162,7 +168,7 @@ export function normalizeDataset(value: unknown): DiscoveryDataset {
   const root = asObject(value);
   if (!root) throw new Error("The file must contain a JSON object or relationship rows.");
 
-  const rawPosts = Array.isArray(root.posts) ? root.posts : [];
+  const rawPosts = Array.isArray(root["posts"]) ? root["posts"] : [];
   const posts: DiscoveryPost[] = [];
   const postIdMap = new Map<string, string>();
   const postIdentityMap = new Map<string, string>();
@@ -191,7 +197,7 @@ export function normalizeDataset(value: unknown): DiscoveryDataset {
     }
   });
 
-  const rawCommenters = Array.isArray(root.commenters) ? root.commenters : [];
+  const rawCommenters = Array.isArray(root["commenters"]) ? root["commenters"] : [];
   const commenters: DiscoveryCommenter[] = [];
   const commenterIdMap = new Map<string, string>();
   const commenterIdentityMap = new Map<string, string>();
@@ -212,8 +218,8 @@ export function normalizeDataset(value: unknown): DiscoveryDataset {
       currentRole: textFrom(raw, "currentRole", "role"),
       organization: textFrom(raw, "organization", "organisation", "company"),
       location: textFrom(raw, "location"),
-      indicators: stringArray(raw.indicators),
-      relevanceScore: score(raw.relevanceScore ?? raw.score),
+      indicators: stringArray(raw["indicators"]),
+      relevanceScore: score(raw["relevanceScore"] ?? raw["score"]),
       rationale: textFrom(raw, "rationale", "explanation"),
       confidence: textFrom(raw, "confidence", "evidenceStrength"),
     };
@@ -231,7 +237,8 @@ export function normalizeDataset(value: unknown): DiscoveryDataset {
   const relationships: PostCommenterRelationship[] = [];
   const addRelationship = (rawPostId: string | null, rawCommenterId: string | null) => {
     if (!rawPostId || !rawCommenterId) return;
-    const postId = postIdMap.get(rawPostId) ?? (posts.some((post) => post.id === rawPostId) ? rawPostId : null);
+    const postId =
+      postIdMap.get(rawPostId) ?? (posts.some((post) => post.id === rawPostId) ? rawPostId : null);
     const commenterId =
       commenterIdMap.get(rawCommenterId) ??
       (commenters.some((commenter) => commenter.id === rawCommenterId) ? rawCommenterId : null);
@@ -246,13 +253,13 @@ export function normalizeDataset(value: unknown): DiscoveryDataset {
     const raw = asObject(value);
     if (!raw) return;
     const rawCommenterId = textFrom(raw, "id", "commenterId");
-    const postIds = Array.isArray(raw.postIds) ? raw.postIds : [];
+    const postIds = Array.isArray(raw["postIds"]) ? raw["postIds"] : [];
     for (const postId of postIds) {
       addRelationship(text(postId), rawCommenterId);
     }
   });
 
-  const rawRelationships = Array.isArray(root.relationships) ? root.relationships : [];
+  const rawRelationships = Array.isArray(root["relationships"]) ? root["relationships"] : [];
   for (const value of rawRelationships) {
     const raw = asObject(value);
     if (!raw) continue;
@@ -327,7 +334,7 @@ function csvToDataset(value: string): DiscoveryDataset {
     const suppliedPostId = field(row, "postid");
     if (!postUrl && !suppliedPostId) return;
     const postKey = postUrl || suppliedPostId;
-    const postId = postIds.get(postKey) ?? suppliedPostId || `post-${postIds.size + 1}`;
+    const postId = postIds.get(postKey) ?? (suppliedPostId || `post-${postIds.size + 1}`);
     if (!postIds.has(postKey)) {
       postIds.set(postKey, postId);
       posts.push({
@@ -345,8 +352,7 @@ function csvToDataset(value: string): DiscoveryDataset {
     const commenterName = field(row, "commentername", "name");
     const suppliedCommenterId = field(row, "commenterid");
     if (!profileUrl && !commenterName && !suppliedCommenterId) return;
-    const commenterId =
-      suppliedCommenterId || profileUrl || `csv-row-${index + 2}`;
+    const commenterId = suppliedCommenterId || profileUrl || `csv-row-${index + 2}`;
     commenters.push({
       id: commenterId,
       name: commenterName,
@@ -379,9 +385,14 @@ export function parseDatasetFile(fileName: string, contents: string): DiscoveryD
   }
 }
 
-export function relationshipsForPost(dataset: DiscoveryDataset, postId: string): DiscoveryCommenter[] {
+export function relationshipsForPost(
+  dataset: DiscoveryDataset,
+  postId: string,
+): DiscoveryCommenter[] {
   const commenterIds = new Set(
-    dataset.relationships.filter((entry) => entry.postId === postId).map((entry) => entry.commenterId),
+    dataset.relationships
+      .filter((entry) => entry.postId === postId)
+      .map((entry) => entry.commenterId),
   );
   return dataset.commenters.filter((commenter) => commenterIds.has(commenter.id));
 }

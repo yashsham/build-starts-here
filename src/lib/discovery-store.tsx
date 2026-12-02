@@ -14,11 +14,7 @@ interface DiscoveryStoreValue {
   runs: DiscoveryRun[];
   activeRun: DiscoveryRun | null;
   importFile: (name: string, contents: string) => DiscoveryDataset;
-  startRun: (input: {
-    phrase: string;
-    source: SourceType;
-    sourceUrls: string[];
-  }) => DiscoveryRun;
+  startRun: (input: { phrase: string; source: SourceType; sourceUrls: string[] }) => DiscoveryRun;
   setActiveRun: (runId: string) => void;
   clearSession: () => void;
 }
@@ -28,7 +24,14 @@ const DiscoveryStoreContext = createContext<DiscoveryStoreValue | null>(null);
 export function DiscoveryStoreProvider({ children }: { children: ReactNode }) {
   const [uploadedData, setUploadedData] = useState<DiscoveryDataset | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
-  const [runs, setRuns] = useState<DiscoveryRun[]>([]);
+  const [runs, setRuns] = useState<DiscoveryRun[]>(() => [
+    discoveryService.createRun({
+      phrase: "K12 B2B Sales",
+      source: "demo-dataset",
+      sourceUrls: [],
+      dataset: null,
+    }),
+  ]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
 
   const importFile = useCallback((name: string, contents: string) => {
@@ -71,7 +74,16 @@ export function DiscoveryStoreProvider({ children }: { children: ReactNode }) {
       setActiveRun,
       clearSession,
     }),
-    [uploadedData, uploadedFileName, runs, activeRun, importFile, startRun, setActiveRun, clearSession],
+    [
+      uploadedData,
+      uploadedFileName,
+      runs,
+      activeRun,
+      importFile,
+      startRun,
+      setActiveRun,
+      clearSession,
+    ],
   );
 
   return <DiscoveryStoreContext.Provider value={value}>{children}</DiscoveryStoreContext.Provider>;

@@ -1,0 +1,177 @@
+erDiagram
+  data_sources ||--o{ discovery_runs : "owns"
+  data_sources ||--o{ discovered_posts : "owns"
+  data_sources ||--o{ commenter_profiles : "owns"
+  data_sources ||--o{ post_commenter_relationships : "owns"
+
+  discovery_runs ||--|{ discovered_posts : "contains"
+  discovery_runs ||--|{ discovery_run_posts : "manifest"
+  discovery_runs ||--|{ post_commenter_relationships : "groups"
+  discovery_runs ||--|{ profile_analyses : "assesses"
+  discovery_runs ||--|{ relevance_scores : "ranks"
+  discovery_runs ||--|{ export_records : "exports"
+
+  discovered_posts ||--|{ discovery_run_posts : "listed in"
+  discovered_posts ||--|{ post_commenter_relationships : "links to"
+
+  commenter_profiles ||--|{ post_commenter_relationships : "commented on"
+  commenter_profiles ||--|{ profile_analyses : "analysed in"
+  commenter_profiles ||--|{ relevance_scores : "ranked in"
+
+  post_commenter_relationships }o--|| discovery_runs : "run provenance"
+  post_commenter_relationships }o--|| discovered_posts : "post belongs to run"
+
+  profile_analyses ||--|{ relevance_scores : "produces"
+
+  auth_users ||--o{ discovery_runs : "owns (optional auth)"
+  auth_users ||--o{ export_records : "requested (optional auth)"
+
+  data_sources {
+    text id PK
+    text provider_name
+    text provider_type
+    text display_name
+    text description
+    text connection_status
+    jsonb capabilities
+    jsonb configuration
+    text compliance_note
+    timestamptz last_checked_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  discovery_runs {
+    uuid id PK
+    text workspace_id
+    uuid user_id FK "optional (Supabase Auth)"
+    text search_phrase
+    text status
+    text source_id FK
+    integer requested_post_limit
+    text idempotency_key
+    integer post_count
+    integer commenter_count
+    integer relationship_count
+    jsonb error_summary
+    jsonb metadata
+    timestamptz started_at
+    timestamptz completed_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  discovered_posts {
+    uuid id PK
+    uuid run_id FK
+    text source_id FK
+    text external_post_id
+    text post_url
+    text author_name
+    text author_profile_url
+    timestamptz published_at
+    text content_snippet
+    text matched_phrase
+    text extraction_status
+    jsonb provenance
+    jsonb raw_source_reference
+    text provider_post_key "generated dedupe key"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  discovery_run_posts {
+    uuid discovery_run_id PK,FK
+    uuid post_id PK,FK
+    integer discovery_order
+    text extraction_status
+    timestamptz discovered_at
+  }
+
+  commenter_profiles {
+    uuid id PK
+    text workspace_id
+    text source_id FK
+    text identity_key
+    text identity_kind
+    text external_profile_id
+    text canonical_profile_url
+    text full_name
+    text headline
+    text job_title
+    text organisation
+    text location
+    jsonb profile_metadata
+    jsonb provenance
+    timestamptz first_seen_at
+    timestamptz last_seen_at
+    timestamptz last_enriched_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  post_commenter_relationships {
+    uuid id PK
+    uuid post_id FK
+    uuid commenter_id FK
+    uuid discovery_run_id FK
+    text source_id FK
+    integer comment_count
+    timestamptz first_comment_at
+    timestamptz last_comment_at
+    text extraction_status
+    jsonb source_reference
+    jsonb evidence
+    jsonb provenance
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  profile_analyses {
+    uuid id PK
+    uuid commenter_id FK
+    uuid discovery_run_id FK
+    text analysis_status
+    jsonb assessment
+    jsonb professional_context
+    jsonb school_ecosystem_indicators "generated from assessment"
+    jsonb evidence "generated from assessment"
+    text analysis_provider
+    text model_name
+    text prompt_version
+    text input_hash
+    text confidence
+    jsonb error
+    timestamptz created_at
+    timestamptz updated_at
+    timestamptz completed_at
+  }
+
+  relevance_scores {
+    uuid id PK
+    uuid commenter_id FK
+    uuid discovery_run_id FK
+    uuid analysis_id FK
+    numeric overall_score
+    jsonb score_breakdown
+    text explanation
+    text ranking_version
+    text evidence_strength
+    text confidence
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
+  export_records {
+    uuid id PK
+    uuid discovery_run_id FK
+    text export_format
+    text export_status
+    uuid requested_by FK "optional (Supabase Auth)"
+    timestamptz requested_at
+    timestamptz completed_at
+    jsonb metadata
+    jsonb error_summary
+    timestamptz created_at
+    timestamptz updated_at
+  }

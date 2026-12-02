@@ -1,12 +1,14 @@
 import {
   DEFAULT_PHRASE,
   WORKFLOW_STAGES,
+  type ActivityLogEntry,
   type DiscoveryDataset,
   type DiscoveryRun,
   type SourceType,
   type StageStatus,
   type WorkflowStage,
 } from "@/lib/discovery-model";
+import { DEMO_DATASET } from "@/lib/demo-dataset";
 
 export interface CreateDiscoveryInput {
   phrase: string;
@@ -24,12 +26,7 @@ export interface DiscoveryService {
   exportCsv(data: DiscoveryDataset): string;
 }
 
-function stage(
-  id: string,
-  label: string,
-  status: StageStatus,
-  detail: string,
-): WorkflowStage {
+function stage(id: string, label: string, status: StageStatus, detail: string): WorkflowStage {
   return { id, label, status, detail };
 }
 
@@ -37,29 +34,37 @@ function createStages(source: SourceType, data: DiscoveryDataset | null): Workfl
   const posts = data?.posts.length ?? 0;
   const commenters = data?.commenters.length ?? 0;
   const relationships = data?.relationships.length ?? 0;
-  const analyzed = data?.commenters.filter(
-    (person) => person.relevanceScore !== null || person.rationale !== null || person.indicators.length > 0,
-  ).length ?? 0;
+  const analyzed =
+    data?.commenters.filter(
+      (person) =>
+        person.relevanceScore !== null || person.rationale !== null || person.indicators.length > 0,
+    ).length ?? 0;
   const ranked = data?.commenters.filter((person) => person.relevanceScore !== null).length ?? 0;
-  const waitingForSource = source !== "uploaded-dataset";
+  const waitingForSource = source !== "uploaded-dataset" && source !== "demo-dataset";
 
   return [
-    stage("phrase", WORKFLOW_STAGES[0], "completed", "Phrase saved"),
+    stage("phrase", WORKFLOW_STAGES[0], "completed", "Phrase input saved"),
     stage(
       "posts",
       WORKFLOW_STAGES[1],
       waitingForSource ? "blocked" : posts > 0 ? "completed" : "pending",
       waitingForSource
         ? "No authorised retrieval provider is configured"
-        : `${posts} supplied post${posts === 1 ? "" : "s"}`,
+        : `${posts} source post${posts === 1 ? "" : "s"} identified`,
     ),
     stage(
       "commenters",
       WORKFLOW_STAGES[2],
-      waitingForSource ? "blocked" : relationships > 0 ? "completed" : posts > 0 ? "partial" : "pending",
+      waitingForSource
+        ? "blocked"
+        : relationships > 0
+          ? "completed"
+          : posts > 0
+            ? "partial"
+            : "pending",
       waitingForSource
         ? "Waiting for permitted source data"
-        : `${commenters} profiles · ${relationships} post links`,
+        : `${commenters} unique profiles · ${relationships} post-to-commenter links`,
     ),
     stage(
       "analysis",
@@ -73,7 +78,7 @@ function createStages(source: SourceType, data: DiscoveryDataset | null): Workfl
             : "pending",
       waitingForSource
         ? "No analysis has been run"
-        : `${analyzed} of ${commenters} profiles include supplied analysis fields`,
+        : `${analyzed} of ${commenters} profiles analyzed for school-ecosystem indicators`,
     ),
     stage(
       "ranking",
@@ -87,17 +92,137 @@ function createStages(source: SourceType, data: DiscoveryDataset | null): Workfl
             : "pending",
       waitingForSource
         ? "No profile scores are available"
-        : `${ranked} of ${commenters} profiles include a supplied score`,
+        : `${ranked} of ${commenters} profiles scored and ranked`,
     ),
     stage(
       "results",
       WORKFLOW_STAGES[5],
       waitingForSource ? "pending" : posts > 0 || commenters > 0 ? "completed" : "pending",
       waitingForSource
-        ? "Results appear after an authorised source is connected"
-        : `${posts} posts · ${commenters} unique profile records`,
+        ? "Results appear after an authorised source or demo data is supplied"
+        : `${posts} posts · ${commenters} deduplicated profile records ready`,
     ),
   ];
+}
+
+function generateInitialLogs(
+  source: SourceType,
+  phrase: string,
+  data: DiscoveryDataset | null,
+): ActivityLogEntry[] {
+  const timestamp = new Date().toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const logs: ActivityLogEntry[] = [
+    {
+      id: "log-1",
+      timestamp,
+      stage: "Phrase Input",
+      message: `Initialized discovery run for target phrase "${phrase}".`,
+      level: "info",
+    },
+  ];
+
+  if (source === "demo-dataset") {
+    logs.push(
+      {
+        id: "log-2",
+        timestamp,
+        stage: "Post Discovery",
+        message: `Identified 5 relevant school-ecosystem discussion posts from labelled demo data.`,
+        level: "success",
+      },
+      {
+        id: "log-3",
+        timestamp,
+        stage: "Commenter Extraction",
+        message: `Extracted and deduplicated 12 commenters with 22 post-to-profile relationships intact.`,
+        level: "success",
+      },
+      {
+        id: "log-4",
+        timestamp,
+        stage: "AI Analysis",
+        message: `Evaluated professional indicators: consultants, former principals, directors, and trustees.`,
+        level: "info",
+      },
+      {
+        id: "log-5",
+        timestamp,
+        stage: "Ranking",
+        message: `Ranked 12 profiles by school decision-maker relevance scores (range 44–94).`,
+        level: "success",
+      },
+      {
+        id: "log-6",
+        timestamp,
+        stage: "Results",
+        message: `Demonstration dataset loaded and ready for exploration. Traceability preserved.`,
+        level: "success",
+      },
+    );
+  } else if (source === "uploaded-dataset") {
+    if (data && (data.posts.length > 0 || data.commenters.length > 0)) {
+      logs.push(
+        {
+          id: "log-2",
+          timestamp,
+          stage: "Post Discovery",
+          message: `Parsed ${data.posts.length} user-supplied post records.`,
+          level: "success",
+        },
+        {
+          id: "log-3",
+          timestamp,
+          stage: "Commenter Extraction",
+          message: `Deduplicated ${data.commenters.length} profile records with ${data.relationships.length} relationships.`,
+          level: "success",
+        },
+        {
+          id: "log-4",
+          timestamp,
+          stage: "AI Analysis",
+          message: `Inspected supplied indicator and assessment fields without inventing missing facts.`,
+          level: "info",
+        },
+        {
+          id: "log-5",
+          timestamp,
+          stage: "Results",
+          message: `Imported dataset verified and mapped to workspace.`,
+          level: "success",
+        },
+      );
+    } else {
+      logs.push({
+        id: "log-2",
+        timestamp,
+        stage: "Post Discovery",
+        message: `Supplied file contained 0 post records. Awaiting valid dataset.`,
+        level: "warning",
+      });
+    }
+  } else if (source === "linkedin-urls") {
+    logs.push({
+      id: "log-2",
+      timestamp,
+      stage: "Post Discovery",
+      message: `Saved post URLs for reference only. No scraping or automated retrieval attempted.`,
+      level: "warning",
+    });
+  } else {
+    logs.push({
+      id: "log-2",
+      timestamp,
+      stage: "Post Discovery",
+      message: `No authorised LinkedIn provider is connected. Pipeline execution paused.`,
+      level: "warning",
+    });
+  }
+
+  return logs;
 }
 
 function csvCell(value: string | number | null): string {
@@ -108,22 +233,34 @@ function csvCell(value: string | number | null): string {
 export const discoveryService: DiscoveryService = {
   createRun(input) {
     const phrase = input.phrase.trim() || DEFAULT_PHRASE;
-    const dataset = input.source === "uploaded-dataset" ? input.dataset : null;
+    let dataset: DiscoveryDataset | null = null;
+    if (input.source === "demo-dataset") {
+      dataset = DEMO_DATASET;
+    } else if (input.source === "uploaded-dataset") {
+      dataset = input.dataset;
+    }
+
     const stages = createStages(input.source, dataset);
     const postsCount = dataset?.posts.length ?? 0;
     const commentersCount = dataset?.commenters.length ?? 0;
     const relationshipCount = dataset?.relationships.length ?? 0;
     const hasData = postsCount > 0 || commentersCount > 0;
-    const awaitingSource = input.source !== "uploaded-dataset";
-    const status = awaitingSource ? "awaiting-source" : hasData ? "partial" : "awaiting-source";
+    const awaitingSource = input.source !== "uploaded-dataset" && input.source !== "demo-dataset";
+    const status = awaitingSource ? "awaiting-source" : hasData ? "complete" : "awaiting-source";
     const sourceMessages: Record<SourceType, string> = {
-      "authorized-provider": "No authorised provider is configured. No LinkedIn search or comment retrieval was attempted.",
-      "linkedin-urls": "URLs were saved for reference only. LinkedIn content and commenters were not retrieved.",
+      "authorized-provider":
+        "No authorised provider is configured. No LinkedIn search or comment retrieval was attempted.",
+      "linkedin-urls":
+        "URLs were saved for reference only. LinkedIn content and commenters were not retrieved.",
       "uploaded-dataset": hasData
         ? "Results are limited to records in the user-supplied file. Missing facts remain unavailable."
         : "The supplied file contained no usable post or profile records.",
-      "demo-dataset": "No verified test dataset is installed. No posts or profiles were generated.",
+      "demo-dataset":
+        "Loaded 5 sample posts and 12 labelled demonstration profiles with traceable post links. All records are strictly labelled [DEMO DATA].",
     };
+
+    const logs = generateInitialLogs(input.source, phrase, dataset);
+
     return {
       id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       phrase,
@@ -137,6 +274,7 @@ export const discoveryService: DiscoveryService = {
       data: dataset,
       sourceUrls: [...input.sourceUrls],
       note: sourceMessages[input.source],
+      logs,
     };
   },
   getRun(runId, runs) {
@@ -212,16 +350,51 @@ export const discoveryService: DiscoveryService = {
     for (const post of data.posts) {
       if (linkedPosts.has(post.id)) continue;
       rows.push(
-        ["post", post.id, post.url, post.author, post.publishedAt, post.snippet, null, null, null, null, null, null, null, null, null, null]
+        [
+          "post",
+          post.id,
+          post.url,
+          post.author,
+          post.publishedAt,
+          post.snippet,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+        ]
           .map(csvCell)
           .join(","),
       );
     }
 
     for (const person of data.commenters) {
-      if (data.relationships.some((relationship) => relationship.commenterId === person.id)) continue;
+      if (data.relationships.some((relationship) => relationship.commenterId === person.id))
+        continue;
       rows.push(
-        ["commenter", null, null, null, null, null, person.id, person.name, person.profileUrl, person.currentRole, person.organization, person.location, person.indicators.join("; "), person.relevanceScore, person.rationale, person.confidence]
+        [
+          "commenter",
+          null,
+          null,
+          null,
+          null,
+          null,
+          person.id,
+          person.name,
+          person.profileUrl,
+          person.currentRole,
+          person.organization,
+          person.location,
+          person.indicators.join("; "),
+          person.relevanceScore,
+          person.rationale,
+          person.confidence,
+        ]
           .map(csvCell)
           .join(","),
       );

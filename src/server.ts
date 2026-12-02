@@ -2,10 +2,77 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { createApiApp } from "./server/app";
+import { loadConfig } from "./server/config/env";
+import { createContainer } from "./server/container";
+import { ConfigurationError } from "./server/utils/errors";
+import { createRequestId, isValidRequestId } from "./server/utils/request-id";
+import { errorBody } from "./server/utils/response";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
 };
+
+type ApiApp = ReturnType<typeof createApiApp>;
+
+let cachedApiApp: ApiApp | undefined;
+let cachedApiEnv: unknown;
+
+function getApiApp(env: unknown): ApiApp {
+  if (!cachedApiApp || cachedApiEnv !== env) {
+    cachedApiApp = createApiApp(createContainer(loadConfig(env)));
+    cachedApiEnv = env;
+  }
+  return cachedApiApp;
+}
+
+function isApiRequest(request: Request): boolean {
+  const { pathname } = new URL(request.url);
+  return pathname === "/api" || pathname.startsWith("/api/");
+}
+
+function requestIdFor(request: Request): string {
+  const incoming = request.headers.get("x-request-id");
+  return isValidRequestId(incoming) ? incoming : createRequestId();
+}
+
+function apiFailureResponse(request: Request, error: unknown): Response {
+  const requestId = requestIdFor(request);
+  const isConfigurationError = error instanceof ConfigurationError;
+
+  // Configuration errors may contain binding names, never values.
+  console.error(
+    JSON.stringify({
+      level: "error",
+      event: "api.bootstrap.error",
+      requestId,
+      errorName: error instanceof Error ? error.name : typeof error,
+      errorMessage: error instanceof Error ? error.message : String(error),
+      details: isConfigurationError ? error.details : undefined,
+    }),
+  );
+
+  return new Response(
+    JSON.stringify(
+      errorBody(
+        isConfigurationError ? "CONFIGURATION_ERROR" : "INTERNAL_ERROR",
+        isConfigurationError
+          ? "Server configuration is invalid."
+          : "An unexpected server error occurred.",
+        requestId,
+        new Date().toISOString(),
+      ),
+    ),
+    {
+      status: isConfigurationError ? 503 : 500,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": requestId,
+      },
+    },
+  );
+}
 
 let serverEntryPromise: Promise<ServerEntry> | undefined;
 
@@ -49,6 +116,14 @@ function isH3SwallowedErrorBody(body: string): boolean {
 // twice and renders garbled.
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    if (isApiRequest(request)) {
+      try {
+        return await getApiApp(env).fetch(request);
+      } catch (error) {
+        return apiFailureResponse(request, error);
+      }
+    }
+
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
