@@ -50,15 +50,13 @@ import type {
   RelevanceScoreRepository,
 } from "../domain/interfaces/repositories";
 import type { SupabaseGateway } from "../domain/interfaces/services";
-import {
-  ConfigurationError,
-  DependencyError,
-} from "../utils/errors";
+import { ConfigurationError, DependencyError } from "../utils/errors";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { SystemClock } from "../utils/clock";
 import { EvidenceStrengthEvaluator } from "./evidence-strength-evaluator";
 import { ScoringDimensionEvaluator } from "./scoring-dimension-evaluator";
 import { RankingExplanationBuilder } from "./ranking-explanation-builder";
+import type { LangSmithTracer } from "./langsmith-tracer";
 
 const MAX_SCORING_CONCURRENCY = 3;
 const PROVIDER_TIMEOUT_MS = 10000;
@@ -84,6 +82,7 @@ export class RelevanceScoringService {
   private readonly maxConcurrency: number;
   private readonly timeoutMs: number;
   private readonly rankingConfiguration: RankingConfiguration;
+  private readonly tracer: LangSmithTracer | null;
 
   constructor(
     config: AppConfig,
@@ -98,6 +97,7 @@ export class RelevanceScoringService {
     options: {
       maxConcurrency?: number;
       timeoutMs?: number;
+      tracer?: LangSmithTracer | null;
     } = {},
   ) {
     const validation = validateRankingConfiguration(rankingConfiguration);
@@ -123,6 +123,7 @@ export class RelevanceScoringService {
     this.maxConcurrency = options.maxConcurrency ?? MAX_SCORING_CONCURRENCY;
     this.timeoutMs = options.timeoutMs ?? PROVIDER_TIMEOUT_MS;
     this.rankingConfiguration = rankingConfiguration;
+    this.tracer = options.tracer ?? null;
   }
 
   /** Get the ranking configuration. */
@@ -135,15 +136,15 @@ export class RelevanceScoringService {
    *
    * Steps:
    *  1. Retrieve commenter profiles for the run
-     *  2. Retrieve analysis and semantic results for each profile
-     *  3. Evaluate each scoring dimension
-     *  4. Validate evidence supporting each score
-     *  5. Calculate weighted relevance
-     *  6. Calculate evidence confidence separately
-     *  7. Generate explanation
-     *  8. Assign relevance category
-     *  9. Persist score and ranking version
-     * 10. Return aggregated results
+   *  2. Retrieve analysis and semantic results for each profile
+   *  3. Evaluate each scoring dimension
+   *  4. Validate evidence supporting each score
+   *  5. Calculate weighted relevance
+   *  6. Calculate evidence confidence separately
+   *  7. Generate explanation
+   *  8. Assign relevance category
+   *  9. Persist score and ranking version
+   * 10. Return aggregated results
    */
   async scoreProfilesForRun(
     workspaceId: string,
@@ -151,19 +152,24 @@ export class RelevanceScoringService {
     sourceId: string,
     sourceKind: string,
     providerId: string | null,
-    semanticResults: Map<string, {
-      categorySimilarities: Array<{
-        categoryId: string;
-        categoryLabel: string;
-        similarity: number;
-        evidence: string[];
-        source: string;
-      }>;
-      maxSimilarity: number;
-      bestMatchCategory: string | null;
-    }>,
+    semanticResults: Map<
+      string,
+      {
+        categorySimilarities: Array<{
+          categoryId: string;
+          categoryLabel: string;
+          similarity: number;
+          evidence: string[];
+          source: string;
+        }>;
+        maxSimilarity: number;
+        bestMatchCategory: string | null;
+      }
+    >,
   ): Promise<AggregatedRankingResult> {
     const startedAt = nowIso();
+    const parentRunId = crypto.randomUUID();
+    const startedAtMs = Date.now();
 
     const existingRun = await this.discoveryRunRepository.findById(runId);
     if (!existingRun) {
@@ -188,16 +194,31 @@ export class RelevanceScoringService {
 
     if (profiles.length === 0) {
       const completedAt = nowIso();
-      return this.buildAggregatedResult(
-        runId, workspaceId, sourceId, "completed", startedAt, completedAt,
-        0, 0, 0, 0, [], [], null,
+      return this.withScoringTrace(
+        this.buildAggregatedResult(
+          runId,
+          workspaceId,
+          sourceId,
+          "completed",
+          startedAt,
+          completedAt,
+          0,
+          0,
+          0,
+          0,
+          [],
+          [],
+          null,
+        ),
+        parentRunId,
+        startedAtMs,
       );
     }
 
     // Step 2-8: Score each profile
     const perProfile: ProfileRankingResult[] = [];
     let profilesRanked = 0;
-    let profilesSkipped = 0;
+    const profilesSkipped = 0;
     let profilesFailed = 0;
     const warnings: string[] = [];
 
@@ -233,21 +254,18 @@ export class RelevanceScoringService {
           overallScore: result.overallScore,
           scoreBreakdown: {
             components: {
-              semanticRelevance: result.dimensionScores.find(
-                (d) => d.dimension === "school_ecosystem",
-              )?.score ?? 0,
-              decisionAuthority: result.dimensionScores.find(
-                (d) => d.dimension === "decision_maker_relationships",
-              )?.score ?? 0,
-              schoolEcosystem: result.dimensionScores.find(
-                (d) => d.dimension === "school_ecosystem",
-              )?.score ?? 0,
-              engagementDepth: result.dimensionScores.find(
-                (d) => d.dimension === "multi_school_experience",
-              )?.score ?? 0,
-              evidenceQuality: result.dimensionScores.find(
-                (d) => d.dimension === "evidence_strength",
-              )?.score ?? 0,
+              semanticRelevance:
+                result.dimensionScores.find((d) => d.dimension === "school_ecosystem")?.score ?? 0,
+              decisionAuthority:
+                result.dimensionScores.find((d) => d.dimension === "decision_maker_relationships")
+                  ?.score ?? 0,
+              schoolEcosystem:
+                result.dimensionScores.find((d) => d.dimension === "school_ecosystem")?.score ?? 0,
+              engagementDepth:
+                result.dimensionScores.find((d) => d.dimension === "multi_school_experience")
+                  ?.score ?? 0,
+              evidenceQuality:
+                result.dimensionScores.find((d) => d.dimension === "evidence_strength")?.score ?? 0,
             },
             weights: this.rankingConfiguration.weights,
           },
@@ -274,14 +292,73 @@ export class RelevanceScoringService {
     const overallStatus: RankingStatus = allSkipped
       ? "completed"
       : hasAnyFailure
-      ? "partial"
-      : "completed";
+        ? "partial"
+        : "completed";
 
-    return this.buildAggregatedResult(
-      runId, workspaceId, sourceId, overallStatus, startedAt, completedAt,
-      profiles.length, profilesRanked, profilesSkipped, profilesFailed,
-      perProfile, warnings, null,
+    return this.withScoringTrace(
+      this.buildAggregatedResult(
+        runId,
+        workspaceId,
+        sourceId,
+        overallStatus,
+        startedAt,
+        completedAt,
+        profiles.length,
+        profilesRanked,
+        profilesSkipped,
+        profilesFailed,
+        perProfile,
+        warnings,
+        null,
+      ),
+      parentRunId,
+      startedAtMs,
     );
+  }
+
+  /**
+   * Records the LangSmith parent run for a relevance scoring pass and returns
+   * the unchanged result.
+   */
+  private async withScoringTrace(
+    result: AggregatedRankingResult,
+    parentRunId: string,
+    startedAtMs: number,
+  ): Promise<AggregatedRankingResult> {
+    const tracer = this.tracer;
+    if (tracer?.enabled) {
+      const categories = new Map<string, number>();
+      for (const profile of result.perProfile) {
+        categories.set(
+          profile.relevanceCategory,
+          (categories.get(profile.relevanceCategory) ?? 0) + 1,
+        );
+      }
+
+      await tracer.recordRun({
+        id: parentRunId,
+        name: "relevance_scoring",
+        runType: "chain",
+        inputs: {
+          runId: result.runId,
+          profileCount: result.totalProfiles,
+          rankingVersion: this.rankingConfiguration.version,
+        },
+        outputs: {
+          scoredCount: result.profilesRanked,
+          categories: Object.fromEntries(categories),
+          status: result.status,
+          failedCount: result.profilesFailed,
+        },
+        startTime: startedAtMs,
+        endTime: Date.now(),
+        error: result.error ? new Error(result.error.message) : null,
+        tags: ["relevance_scoring"],
+        metadata: { runId: result.runId },
+      });
+    }
+
+    return result;
   }
 
   /**
@@ -294,23 +371,22 @@ export class RelevanceScoringService {
     sourceId: string,
     sourceKind: string,
     providerId: string | null,
-    semanticResult: {
-      categorySimilarities: Array<{
-        categoryId: string;
-        categoryLabel: string;
-        similarity: number;
-        evidence: string[];
-        source: string;
-      }>;
-      maxSimilarity: number;
-      bestMatchCategory: string | null;
-    } | undefined,
+    semanticResult:
+      | {
+          categorySimilarities: Array<{
+            categoryId: string;
+            categoryLabel: string;
+            similarity: number;
+            evidence: string[];
+            source: string;
+          }>;
+          maxSimilarity: number;
+          bestMatchCategory: string | null;
+        }
+      | undefined,
   ): Promise<ProfileRankingResult & { error?: { code: string; message: string } }> {
     // Retrieve LLM analysis for this profile
-    const analysis = await this.profileAnalysisRepository.findByRunAndCommenter(
-      runId,
-      profile.id,
-    );
+    const analysis = await this.profileAnalysisRepository.findByRunAndCommenter(runId, profile.id);
     const assessment = analysis?.assessment ?? null;
 
     // Build enrichment fields map
@@ -327,8 +403,7 @@ export class RelevanceScoringService {
     let bestSimilarity: CategorySimilarity | null = null;
     if (semanticResult && semanticResult.categorySimilarities.length > 0) {
       bestSimilarity = semanticResult.categorySimilarities.reduce(
-        (best, curr) =>
-          curr.similarity > best!.similarity ? curr : best!,
+        (best, curr) => (curr.similarity > best!.similarity ? curr : best!),
         semanticResult.categorySimilarities[0]!,
       ) as CategorySimilarity;
     }
@@ -344,8 +419,7 @@ export class RelevanceScoringService {
 
     const dimensionScores: DimensionScore[] = [];
     for (const dim of dimensions) {
-      const similarity =
-        dim === "school_ecosystem" ? (bestSimilarity ?? null) : null;
+      const similarity = dim === "school_ecosystem" ? (bestSimilarity ?? null) : null;
       const weight = this.rankingConfiguration.weights[dim];
 
       const dimScore = this.dimensionEvaluator.evaluateDimension(
@@ -361,8 +435,7 @@ export class RelevanceScoringService {
     // Evaluate evidence strength for each dimension
     const evidenceStrength: EvidenceStrength[] = [];
     for (const dim of dimensions) {
-      const similarity =
-        dim === "school_ecosystem" ? (bestSimilarity ?? null) : null;
+      const similarity = dim === "school_ecosystem" ? (bestSimilarity ?? null) : null;
       const strength = this.evidenceEvaluator.evaluateEvidenceStrength(
         dim,
         assessment,
@@ -373,9 +446,7 @@ export class RelevanceScoringService {
     }
 
     // Calculate overall weighted score
-    const overallScore = Math.round(
-      dimensionScores.reduce((sum, d) => sum + d.weightedScore, 0),
-    );
+    const overallScore = Math.round(dimensionScores.reduce((sum, d) => sum + d.weightedScore, 0));
 
     // Assign relevance category
     const relevanceCategory = categorizeRelevance(
@@ -384,14 +455,15 @@ export class RelevanceScoringService {
     );
 
     // Evidence confidence is separate from relevance
-    const evidenceConfidence: AnalysisConfidence =
-      evidenceStrength.some((e) => e.strength === "strong")
-        ? "high"
-        : evidenceStrength.some((e) => e.strength === "moderate")
-          ? "medium"
-          : evidenceStrength.some((e) => e.strength === "weak")
-            ? "low"
-            : "low";
+    const evidenceConfidence: AnalysisConfidence = evidenceStrength.some(
+      (e) => e.strength === "strong",
+    )
+      ? "high"
+      : evidenceStrength.some((e) => e.strength === "moderate")
+        ? "medium"
+        : evidenceStrength.some((e) => e.strength === "weak")
+          ? "low"
+          : "low";
 
     // Build explanation
     const explanation = this.explanationBuilder.buildExplanation({

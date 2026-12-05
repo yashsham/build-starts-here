@@ -12,10 +12,12 @@
 
 import type {
   ILlmProvider,
+  LlmAnalysisContext,
   LlmAnalysisRequest,
   LlmAnalysisResult,
 } from "../domain/value-objects/ai-analysis";
 import type { AiProviderConfig } from "../config/env";
+import type { LangSmithTracer } from "../services/langsmith-tracer";
 import { withTimeout } from "../utils/retry";
 import { ConfigurationError, DependencyError } from "../utils/errors";
 
@@ -29,17 +31,19 @@ const PROVIDER_TIMEOUT_MS = 30000;
  * on first request; falls back gracefully when the provider is unavailable.
  */
 export class NvidiaLlmAdapter implements ILlmProvider {
-  readonly id: "nvidia" = "nvidia";
+  readonly id = "nvidia" as const;
   readonly modelId: string;
   readonly enabled: boolean;
   readonly supportsJsonMode = true;
 
   private readonly config: AiProviderConfig | null;
+  private readonly tracer: LangSmithTracer | null;
   private verified = false;
 
-  constructor(config: AiProviderConfig | null) {
+  constructor(config: AiProviderConfig | null, tracer?: LangSmithTracer | null) {
     this.config = config;
-    this.modelId = config?.model ?? "meta/llama-3.1-8b-instruct";
+    this.tracer = tracer ?? null;
+    this.modelId = config?.model ?? "nvidia/nemotron-3.5-bolt-e4b";
     this.enabled = Boolean(config?.apiKey && config.baseUrl);
     this.verified = false;
   }
@@ -85,17 +89,48 @@ export class NvidiaLlmAdapter implements ILlmProvider {
    */
   async complete(
     request: LlmAnalysisRequest,
-    context: { requestId: string; signal?: AbortSignal },
+    context: LlmAnalysisContext,
   ): Promise<LlmAnalysisResult> {
+    const tracer = context.tracer ?? this.tracer;
+    const tracingEnabled = tracer?.enabled === true;
+    const startTime = Date.now();
+
     if (!this.config || !this.enabled || !this.config.apiKey) {
-      throw new ConfigurationError("NVIDIA NIM provider is not configured.", [
+      const error = new ConfigurationError("NVIDIA NIM provider is not configured.", [
         { path: "NVIDIA_API_KEY", message: "NVIDIA API key is required." },
       ]);
+      if (tracingEnabled && tracer) {
+        await tracer.recordRun({
+          name: "llm.nvidia",
+          runType: "llm",
+          inputs: {
+            systemPrompt: request.systemPrompt,
+            userPrompt: request.userPrompt,
+            model: this.modelId,
+            temperature: request.temperature,
+            maxTokens: request.maxTokens,
+            responseFormat: request.responseFormat,
+          },
+          startTime,
+          endTime: Date.now(),
+          error,
+          parentRunId: context.parentRunId,
+        });
+      }
+      throw error;
     }
 
     const config = this.config;
-    const startTime = Date.now();
+    const traceInputs = {
+      systemPrompt: request.systemPrompt,
+      userPrompt: request.userPrompt,
+      model: this.modelId,
+      temperature: request.temperature,
+      maxTokens: request.maxTokens,
+      responseFormat: request.responseFormat,
+    };
 
+    let result: LlmAnalysisResult;
     try {
       const response = await withTimeout(
         (signal) =>
@@ -125,10 +160,9 @@ export class NvidiaLlmAdapter implements ILlmProvider {
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => "");
-        throw new DependencyError(
-          `NVIDIA NIM API error (${response.status}): ${errorText}`,
-          { status: response.status },
-        );
+        throw new DependencyError(`NVIDIA NIM API error (${response.status}): ${errorText}`, {
+          status: response.status,
+        });
       }
 
       const data = await response.json();
@@ -137,7 +171,7 @@ export class NvidiaLlmAdapter implements ILlmProvider {
       const inputTokens = data.usage?.prompt_tokens ?? null;
       const outputTokens = data.usage?.completion_tokens ?? null;
 
-      return {
+      result = {
         text,
         modelId: this.modelId,
         provider: "nvidia",
@@ -145,10 +179,42 @@ export class NvidiaLlmAdapter implements ILlmProvider {
         latencyMs,
       };
     } catch (error) {
-      if (error instanceof DependencyError) throw error;
-      throw new DependencyError(
-        `NVIDIA NIM completion failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const completionError =
+        error instanceof DependencyError
+          ? error
+          : new DependencyError(
+              `NVIDIA NIM completion failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+      if (tracingEnabled && tracer) {
+        await tracer.recordRun({
+          name: "llm.nvidia",
+          runType: "llm",
+          inputs: traceInputs,
+          startTime,
+          endTime: Date.now(),
+          error: completionError,
+          parentRunId: context.parentRunId,
+        });
+      }
+      throw completionError;
     }
+
+    if (tracingEnabled && tracer) {
+      await tracer.recordRun({
+        name: "llm.nvidia",
+        runType: "llm",
+        inputs: traceInputs,
+        outputs: {
+          text: result.text,
+          usage: result.usage,
+          modelId: result.modelId,
+        },
+        startTime,
+        endTime: Date.now(),
+        parentRunId: context.parentRunId,
+      });
+    }
+
+    return result;
   }
 }

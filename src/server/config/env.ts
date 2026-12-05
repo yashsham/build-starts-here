@@ -33,6 +33,13 @@ export interface AiConfig {
   gatewayToken: string | null;
 }
 
+export interface LangSmithConfig {
+  endpoint: string;
+  apiKey: string | null;
+  projectName: string;
+  enabled: boolean;
+}
+
 export interface LicensedProviderConfig {
   enabled: boolean;
   providerId: string;
@@ -52,6 +59,9 @@ export interface AppConfig {
   defaultWorkspaceId: string;
   supabase: SupabaseConfig | null;
   ai: AiConfig;
+  langsmith: LangSmithConfig;
+  /** Browser origins allowed to call the API. `"*"` allows any origin. */
+  corsOrigins: string[];
   providers: ProviderConfig;
   skipJwtVerification?: boolean;
 }
@@ -71,6 +81,10 @@ export interface ConfigSummary {
     groq: { configured: boolean; model: string };
     nvidia: { configured: boolean; model: string };
     gatewayConfigured: boolean;
+  };
+  langsmith: {
+    enabled: boolean;
+    projectName: string;
   };
   providers: {
     discovery: DiscoveryProviderMode;
@@ -99,6 +113,10 @@ export const CONFIG_ENV_KEYS = [
   "NVIDIA_MODEL",
   "AI_GATEWAY_URL",
   "AI_GATEWAY_TOKEN",
+  "LANGSMITH_ENDPOINT",
+  "LANGSMITH_API_KEY",
+  "LANGSMITH_PROJECT",
+  "CORS_ORIGINS",
   "DISCOVERY_PROVIDER",
   "LICENSED_PROVIDER_ID",
   "LICENSED_PROVIDER_BASE_URL",
@@ -123,11 +141,11 @@ const envSchema = z.object({
 
   GROQ_API_KEY: z.string().min(1).optional(),
   GROQ_BASE_URL: z.string().url().default("https://api.groq.com/openai/v1"),
-  GROQ_MODEL: z.string().min(1).default("llama-3.3-70b-versatile"),
+  GROQ_MODEL: z.string().min(1).default("openai/gpt-oss-20b"),
 
   NVIDIA_API_KEY: z.string().min(1).optional(),
   NVIDIA_BASE_URL: z.string().url().default("https://integrate.api.nvidia.com/v1"),
-  NVIDIA_MODEL: z.string().min(1).default("meta/llama-3.1-70b-instruct"),
+  NVIDIA_MODEL: z.string().min(1).default("nvidia/nemotron-3.5-bolt-e4b"),
 
   EMBEDDING_PROVIDER_ID: z.string().min(1).optional(),
   EMBEDDING_MODEL_ID: z.string().min(1).optional(),
@@ -137,6 +155,12 @@ const envSchema = z.object({
 
   AI_GATEWAY_URL: z.string().url().optional(),
   AI_GATEWAY_TOKEN: z.string().min(1).optional(),
+
+  LANGSMITH_ENDPOINT: z.string().url().default("https://api.smith.langchain.com"),
+  LANGSMITH_API_KEY: z.string().min(1).optional(),
+  LANGSMITH_PROJECT: z.string().min(1).default("linkedinedxso"),
+
+  CORS_ORIGINS: z.string().default("http://localhost:5173"),
 
   DISCOVERY_PROVIDER: z.enum(["none", "demo", "upload", "licensed"]).default("none"),
   LICENSED_PROVIDER_ID: z.string().min(1).optional(),
@@ -345,6 +369,15 @@ export function loadConfig(bindings?: unknown, options: LoadConfigOptions = {}):
       gatewayUrl: data.AI_GATEWAY_URL ?? null,
       gatewayToken: data.AI_GATEWAY_TOKEN ?? null,
     },
+    langsmith: {
+      endpoint: data.LANGSMITH_ENDPOINT,
+      apiKey: data.LANGSMITH_API_KEY ?? null,
+      projectName: data.LANGSMITH_PROJECT,
+      enabled: Boolean(data.LANGSMITH_API_KEY),
+    },
+    corsOrigins: data.CORS_ORIGINS.split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
     providers: {
       discovery: data.DISCOVERY_PROVIDER,
       licensed: licensedProvider,
@@ -381,6 +414,10 @@ export function describeConfig(config: AppConfig): ConfigSummary {
       groq: { configured: config.ai.groq.enabled, model: config.ai.groq.model },
       nvidia: { configured: config.ai.nvidia.enabled, model: config.ai.nvidia.model },
       gatewayConfigured: Boolean(config.ai.gatewayUrl),
+    },
+    langsmith: {
+      enabled: config.langsmith.enabled,
+      projectName: config.langsmith.projectName,
     },
     providers: {
       discovery: config.providers.discovery,

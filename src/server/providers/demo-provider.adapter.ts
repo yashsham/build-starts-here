@@ -200,9 +200,7 @@ export class DemoProviderAdapter {
       const commenterId = input.commenterIds[i] ?? `unknown-${i}`;
 
       // Look up the commenter in the demo dataset by profile URL.
-      const datasetCommenter = this.dataset.commenters.find(
-        (c) => c.profileUrl === profileUrl,
-      );
+      const datasetCommenter = this.dataset.commenters.find((c) => c.profileUrl === profileUrl);
 
       if (!datasetCommenter) {
         // No match in demo dataset - return minimal enrichment.
@@ -308,7 +306,9 @@ export class DemoProviderAdapter {
    * Match a school ecosystem indicator from lowercase text.
    * Evidence collection only - never used for automatic classification.
    */
-  private matchSchoolEcosystemIndicator(lower: string): SchoolEcosystemEvidence["indicator"] | null {
+  private matchSchoolEcosystemIndicator(
+    lower: string,
+  ): SchoolEcosystemEvidence["indicator"] | null {
     const indicatorKeywords: Record<SchoolEcosystemEvidence["indicator"], string[]> = {
       education_consultant: ["consultant", "advisor"],
       former_principal: ["former principal", "ex-principal"],

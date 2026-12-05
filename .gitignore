@@ -20,6 +20,20 @@ dist-ssr
 .wrangler/
 .dev.vars
 
+# Supabase CLI / generated files
+supabase/.temp/
+
+# Test and tool output
+coverage/
+*.tsbuildinfo
+deployment-record.txt
+verification-summary.txt
+
+# Local environment files (contain secrets)
+.env
+.env.*
+!.env.example
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

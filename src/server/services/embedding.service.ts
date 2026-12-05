@@ -15,15 +15,15 @@ import type {
   SemanticDocument,
   EmbeddingStatus,
   CachedEmbedding,
+  EmbeddingProviderId,
 } from "../domain/value-objects/semantic";
 import type { IEmbeddingProvider } from "../domain/value-objects/ai-analysis";
 import type { SupabaseGateway } from "../domain/interfaces/services";
-import {
-  ConfigurationError,
-  DependencyError,
-} from "../utils/errors";
+import { ConfigurationError, DependencyError } from "../utils/errors";
 import { withTimeout } from "../utils/retry";
 import { createHash } from "node:crypto";
+import { logAiOperation } from "../utils/loggers";
+import type { LangSmithTracer } from "./langsmith-tracer";
 
 const MAX_EMBEDDING_CONCURRENCY = 3;
 const PROVIDER_TIMEOUT_MS = 30000;
@@ -34,6 +34,15 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+/**
+ * Maps a provider implementation id onto the persisted provider identifier.
+ * Anything that is not the NVIDIA NIM adapter is recorded as "none" so the
+ * database only ever stores a known provider.
+ */
+function toEmbeddingProviderId(providerId: string): EmbeddingProviderId {
+  return providerId === "nvidia" ? "nvidia" : "none";
+}
+
 export class EmbeddingService {
   private readonly supabase: SupabaseGateway;
   private readonly embeddingProvider: IEmbeddingProvider;
@@ -41,6 +50,7 @@ export class EmbeddingService {
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly cacheEnabled: boolean;
+  private readonly tracer: LangSmithTracer | null;
 
   // In-memory cache keyed by input hash
   private readonly embeddingCache: Map<string, CachedEmbedding>;
@@ -53,6 +63,7 @@ export class EmbeddingService {
       timeoutMs?: number;
       maxRetries?: number;
       cacheEnabled?: boolean;
+      tracer?: LangSmithTracer | null;
     } = {},
   ) {
     this.supabase = supabase;
@@ -61,6 +72,7 @@ export class EmbeddingService {
     this.timeoutMs = options.timeoutMs ?? PROVIDER_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? 3;
     this.cacheEnabled = options.cacheEnabled ?? true;
+    this.tracer = options.tracer ?? null;
     this.embeddingCache = new Map();
   }
 
@@ -91,6 +103,10 @@ export class EmbeddingService {
     const results: EmbeddingResult[] = [];
     let cacheHits = 0;
     let providerLimitReached = false;
+    const parentRunId = crypto.randomUUID();
+    const startedAtMs = Date.now();
+    const tracer = this.tracer;
+    const tracingEnabled = tracer?.enabled === true;
 
     // Separate cached and uncached documents
     const uncachedDocuments: SemanticDocument[] = [];
@@ -99,6 +115,17 @@ export class EmbeddingService {
         const cached = this.embeddingCache.get(doc.inputHash);
         if (cached) {
           cacheHits += 1;
+          logAiOperation(
+            "cache",
+            this.embeddingProvider.modelId || "unknown",
+            "embedding_generation",
+            0,
+            0,
+            0,
+            true,
+            undefined,
+            { cache: true, cacheHit: true, runId: "batch" },
+          );
           results.push({
             commenterId: doc.commenterId,
             vector: cached.vector,
@@ -112,11 +139,31 @@ export class EmbeddingService {
           });
           continue;
         }
+        logAiOperation(
+          "cache",
+          this.embeddingProvider.modelId || "unknown",
+          "embedding_generation",
+          0,
+          0,
+          0,
+          false,
+          undefined,
+          { cache: true, cacheHit: false, runId: "batch", reason: "no_cached_embedding" },
+        );
       }
       uncachedDocuments.push(doc);
     }
 
     if (uncachedDocuments.length === 0) {
+      await this.recordEmbeddingRun({
+        parentRunId,
+        startedAtMs,
+        documents,
+        results,
+        cacheHits,
+        expectedDimensions,
+        error: null,
+      });
       return { results, cacheHits, providerLimitReached: false };
     }
 
@@ -138,14 +185,45 @@ export class EmbeddingService {
       } | null = null;
       let lastError: Error | null = null;
 
+      const providerStartTime = Date.now();
       try {
         providerResult = await withTimeout(
           (signal) =>
-            this.embeddingProvider.embed(texts, { requestId: "embedding-batch", signal }),
+            this.embeddingProvider.embed(texts, {
+              requestId: "embedding-batch",
+              signal,
+              parentRunId,
+              tracer: this.tracer,
+            }),
           this.timeoutMs,
           `Embedding batch timed out`,
         );
+        const latencyMs = Date.now() - providerStartTime;
+        const inputTokenCount = providerResult.tokensUsed ?? texts.length * 80; // rough estimate
+        logAiOperation(
+          this.embeddingProvider.id || "unknown",
+          this.embeddingProvider.modelId || "unknown",
+          "embedding_generation",
+          latencyMs,
+          inputTokenCount,
+          0, // embeddings typically don't have output tokens
+          true,
+          undefined,
+          { runId: "batch", batchSize: texts.length },
+        );
       } catch (error) {
+        const latencyMs = Date.now() - providerStartTime;
+        logAiOperation(
+          this.embeddingProvider.id || "unknown",
+          this.embeddingProvider.modelId || "unknown",
+          "embedding_generation",
+          latencyMs,
+          0,
+          0,
+          false,
+          error instanceof Error ? error : new Error(String(error)),
+          { runId: "batch", batchSize: texts.length },
+        );
         lastError = error instanceof Error ? error : new Error(String(error));
         providerLimitReached = true;
       }
@@ -158,7 +236,7 @@ export class EmbeddingService {
             vector: [],
             dimensions: expectedDimensions,
             modelId: this.embeddingProvider.modelId,
-            provider: this.embeddingProvider.id as any,
+            provider: toEmbeddingProviderId(this.embeddingProvider.id),
             inputHash: doc.inputHash,
             latencyMs: 0,
             tokensUsed: null,
@@ -182,7 +260,7 @@ export class EmbeddingService {
             vector: [],
             dimensions: expectedDimensions,
             modelId: providerResult.modelId,
-            provider: this.embeddingProvider.id as any,
+            provider: toEmbeddingProviderId(this.embeddingProvider.id),
             inputHash: doc.inputHash,
             latencyMs: providerResult.latencyMs,
             tokensUsed: providerResult.tokensUsed,
@@ -209,7 +287,7 @@ export class EmbeddingService {
             vector: [],
             dimensions: expectedDimensions,
             modelId: providerResult.modelId,
-            provider: this.embeddingProvider.id as any,
+            provider: toEmbeddingProviderId(this.embeddingProvider.id),
             inputHash: doc.inputHash,
             latencyMs: providerResult.latencyMs,
             tokensUsed: providerResult.tokensUsed,
@@ -226,7 +304,7 @@ export class EmbeddingService {
           vector,
           dimensions: expectedDimensions,
           modelId: providerResult.modelId,
-          provider: this.embeddingProvider.id as any,
+          provider: toEmbeddingProviderId(this.embeddingProvider.id),
           inputHash: doc.inputHash,
           latencyMs: providerResult.latencyMs,
           tokensUsed: providerResult.tokensUsed,
@@ -243,20 +321,80 @@ export class EmbeddingService {
             vector,
             modelId: providerResult.modelId,
             dimensions: expectedDimensions,
-            provider: this.embeddingProvider.id as any,
+            provider: toEmbeddingProviderId(this.embeddingProvider.id),
             createdAt: nowIso(),
           });
         }
       }
     }
 
+    await this.recordEmbeddingRun({
+      parentRunId,
+      startedAtMs,
+      documents,
+      results,
+      cacheHits,
+      expectedDimensions,
+      error: null,
+    });
+
     return { results, cacheHits, providerLimitReached };
+  }
+
+  /**
+   * Records the LangSmith parent run for a batch embedding operation.
+   *
+   * The provider-level runs (`embedding.nvidia`) are nested under this run
+   * through the shared parent run id.
+   */
+  private async recordEmbeddingRun(input: {
+    parentRunId: string;
+    startedAtMs: number;
+    documents: SemanticDocument[];
+    results: EmbeddingResult[];
+    cacheHits: number;
+    expectedDimensions: number;
+    error: Error | null;
+  }): Promise<void> {
+    const tracer = this.tracer;
+    if (!tracer?.enabled) return;
+
+    const failed = input.results.filter((result) => result.error !== null).length;
+
+    await tracer.recordRun({
+      id: input.parentRunId,
+      name: "embedding_generation",
+      runType: "chain",
+      inputs: {
+        documentCount: input.documents.length,
+        expectedDimensions: input.expectedDimensions,
+        provider: this.embeddingProvider.id,
+        model: this.embeddingProvider.modelId,
+      },
+      outputs: {
+        vectorCount: input.results.length,
+        dimensions: input.expectedDimensions,
+        cacheHits: input.cacheHits,
+        failedCount: failed,
+      },
+      startTime: input.startedAtMs,
+      endTime: Date.now(),
+      error: input.error,
+      tags: ["embedding_generation"],
+      metadata: {
+        provider: this.embeddingProvider.id,
+        model: this.embeddingProvider.modelId,
+      },
+    });
   }
 
   /**
    * Validates an embedding vector against expected dimensions.
    */
-  private validateVector(vector: number[], expectedDimensions: number): {
+  private validateVector(
+    vector: number[],
+    expectedDimensions: number,
+  ): {
     valid: boolean;
     error: string | null;
   } {

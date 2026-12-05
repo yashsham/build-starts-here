@@ -45,12 +45,9 @@ import {
   ExportStatus,
 } from "../domain/value-objects/export";
 import type { SupabaseGateway } from "../domain/interfaces/services";
-import {
-  NotFoundError,
-  ValidationError,
-  DependencyError,
-} from "../utils/errors";
+import { NotFoundError, ValidationError, DependencyError } from "../utils/errors";
 import { SystemClock } from "../utils/clock";
+import { logExportOperation } from "../utils/loggers";
 
 const EXPORT_STATUS_QUEUED = "queued";
 const EXPORT_STATUS_PROCESSING = "processing";
@@ -138,28 +135,21 @@ export class ExportService {
         !Array.isArray(scopeConfig.profileIds) ||
         scopeConfig.profileIds.length === 0
       ) {
-        throw new ValidationError(
-          "Profile IDs are required for selected scope.",
-          [
-            {
-              path: "scopeConfig.profileIds",
-              message:
-                "Profile IDs must be a non-empty array when scope is 'selected'.",
-            },
-          ],
-        );
+        throw new ValidationError("Profile IDs are required for selected scope.", [
+          {
+            path: "scopeConfig.profileIds",
+            message: "Profile IDs must be a non-empty array when scope is 'selected'.",
+          },
+        ]);
       }
 
       if (scopeConfig.profileIds.length > MAX_SELECTED_PROFILES) {
-        throw new ValidationError(
-          `Too many profile IDs (max ${MAX_SELECTED_PROFILES}).`,
-          [
-            {
-              path: "scopeConfig.profileIds",
-              message: `Profile IDs must not exceed ${MAX_SELECTED_PROFILES}.`,
-            },
-          ],
-        );
+        throw new ValidationError(`Too many profile IDs (max ${MAX_SELECTED_PROFILES}).`, [
+          {
+            path: "scopeConfig.profileIds",
+            message: `Profile IDs must not exceed ${MAX_SELECTED_PROFILES}.`,
+          },
+        ]);
       }
     }
 
@@ -171,10 +161,9 @@ export class ExportService {
     ];
     for (const field of boolFields) {
       if (typeof scopeConfig[field] !== "boolean") {
-        throw new ValidationError(
-          `Invalid ${field}.`,
-          [{ path: `scopeConfig.${field}`, message: `${field} must be a boolean.` }],
-        );
+        throw new ValidationError(`Invalid ${field}.`, [
+          { path: `scopeConfig.${field}`, message: `${field} must be a boolean.` },
+        ]);
       }
     }
 
@@ -186,9 +175,7 @@ export class ExportService {
     };
   }
 
-  async createExportRecord(
-    request: ExportRequest,
-  ): Promise<ExportRecord> {
+  async createExportRecord(request: ExportRequest): Promise<ExportRecord> {
     const now = nowIso();
 
     const record: ExportRecord = {
@@ -216,15 +203,22 @@ export class ExportService {
     status: string,
     errorSummary: Record<string, unknown> | null = null,
   ): Promise<ExportRecord> {
-    return this.exportRepository.updateStatus(
-      exportId,
-      status,
-      errorSummary,
-    );
+    return this.exportRepository.updateStatus(exportId, status, errorSummary);
   }
 
   async getExportRecord(exportId: string): Promise<ExportRecord | null> {
     return this.exportRepository.findById(exportId);
+  }
+
+  /**
+   * Resolve the most recent export for a discovery run.
+   *
+   * The HTTP surface is run-scoped (`/api/v1/discovery/:id/export`), so the
+   * export record is looked up by its owning run rather than by export id.
+   */
+  async getLatestExportForRun(runId: string): Promise<ExportRecord | null> {
+    const page = await this.exportRepository.listByRun(runId, { limit: 1, offset: 0 });
+    return page.items[0] ?? null;
   }
 
   async listExportRecords(
@@ -232,7 +226,13 @@ export class ExportService {
     pagination: { limit: number; offset: number },
   ): Promise<{
     items: ExportRecord[];
-    pagination: { limit: number; offset: number; total: number; hasMore: boolean; nextOffset: number | null };
+    pagination: {
+      limit: number;
+      offset: number;
+      total: number;
+      hasMore: boolean;
+      nextOffset: number | null;
+    };
   }> {
     return this.exportRepository.listByRun(runId, pagination);
   }
@@ -243,8 +243,11 @@ export class ExportService {
     scopeConfig: ExportScopeConfig,
     workspaceId: string,
   ): Promise<ExportPackage> {
+    const startTime = Date.now();
     const now = nowIso();
+    const scope = scopeConfig.scope ?? "all";
     const warnings: string[] = [];
+    logExportOperation(runId, format, scope, 0, 0, false, { runId, stage: "started" });
 
     const run = await this.discoveryRunRepository.findById(runId);
     if (!run) {
@@ -252,10 +255,9 @@ export class ExportService {
     }
 
     if (run.workspaceId !== workspaceId) {
-      throw new ValidationError(
-        "Access denied to this discovery run.",
-        [{ path: "runId", message: "You do not own this discovery run." }],
-      );
+      throw new ValidationError("Access denied to this discovery run.", [
+        { path: "runId", message: "You do not own this discovery run." },
+      ]);
     }
 
     let commenterProfiles: CommenterProfile[] = [];
@@ -274,18 +276,12 @@ export class ExportService {
 
     if (scopeConfig.scope === "selected" && scopeConfig.profileIds) {
       const selectedIds = new Set(scopeConfig.profileIds);
-      commenterProfiles = commenterProfiles.filter((p) =>
-        selectedIds.has(p.id),
-      );
+      commenterProfiles = commenterProfiles.filter((p) => selectedIds.has(p.id));
 
       const foundIds = new Set(commenterProfiles.map((p) => p.id));
-      const missingIds = scopeConfig.profileIds.filter(
-        (id) => !foundIds.has(id),
-      );
+      const missingIds = scopeConfig.profileIds.filter((id) => !foundIds.has(id));
       if (missingIds.length > 0) {
-        warnings.push(
-          `Profile IDs not found in this run: ${missingIds.join(", ")}`,
-        );
+        warnings.push(`Profile IDs not found in this run: ${missingIds.join(", ")}`);
       }
     }
 
@@ -319,9 +315,7 @@ export class ExportService {
 
     if (scopeConfig.scope === "selected" && scopeConfig.profileIds) {
       const selectedIds = new Set(scopeConfig.profileIds);
-      relationships = relationships.filter((r) =>
-        selectedIds.has(r.commenterId),
-      );
+      relationships = relationships.filter((r) => selectedIds.has(r.commenterId));
     }
 
     let profileAnalyses: ProfileAnalysis[] = [];
@@ -341,9 +335,7 @@ export class ExportService {
 
       if (scopeConfig.scope === "selected" && scopeConfig.profileIds) {
         const selectedIds = new Set(scopeConfig.profileIds);
-        profileAnalyses = profileAnalyses.filter((a) =>
-          selectedIds.has(a.commenterId),
-        );
+        profileAnalyses = profileAnalyses.filter((a) => selectedIds.has(a.commenterId));
       }
     }
 
@@ -364,32 +356,26 @@ export class ExportService {
 
       if (scopeConfig.scope === "selected" && scopeConfig.profileIds) {
         const selectedIds = new Set(scopeConfig.profileIds);
-        relevanceScores = relevanceScores.filter((s) =>
-          selectedIds.has(s.commenterId),
-        );
+        relevanceScores = relevanceScores.filter((s) => selectedIds.has(s.commenterId));
       }
     }
 
     const postMap = new Map(discoveredPosts.map((p) => [p.id, p]));
-    const commenterMap = new Map(
-      commenterProfiles.map((c) => [c.id, c]),
-    );
+    const commenterMap = new Map(commenterProfiles.map((c) => [c.id, c]));
 
-    const relationshipRows: ExportRelationshipRow[] = relationships.map(
-      (r, idx) => ({
-        relationshipId: `rel-${idx}`,
-        postId: r.postId,
-        commenterId: r.commenterId,
-        runId: r.runId,
-        postUrl: postMap.get(r.postId)?.canonicalUrl ?? null,
-        profileUrl: commenterMap.get(r.commenterId)?.canonicalProfileUrl ?? null,
-        commentCount: r.commentCount,
-        firstCommentAt: r.firstCommentAt,
-        lastCommentAt: r.lastCommentAt,
-        extractionStatus: r.extractionStatus,
-        sourceReference: JSON.stringify({}),
-      }),
-    );
+    const relationshipRows: ExportRelationshipRow[] = relationships.map((r, idx) => ({
+      relationshipId: `rel-${idx}`,
+      postId: r.postId,
+      commenterId: r.commenterId,
+      runId: r.runId,
+      postUrl: postMap.get(r.postId)?.canonicalUrl ?? null,
+      profileUrl: commenterMap.get(r.commenterId)?.canonicalProfileUrl ?? null,
+      commentCount: r.commentCount,
+      firstCommentAt: r.firstCommentAt,
+      lastCommentAt: r.lastCommentAt,
+      extractionStatus: r.extractionStatus,
+      sourceReference: JSON.stringify({}),
+    }));
 
     const postRows: ExportPostRow[] = discoveredPosts.map((p) => ({
       postId: p.id,
@@ -428,11 +414,9 @@ export class ExportService {
       commenterId: a.commenterId,
       runId: a.runId,
       analysisStatus: a.status,
-      schoolEcosystemRelevant:
-        a.assessment?.schoolEcosystemRelevant ?? null,
+      schoolEcosystemRelevant: a.assessment?.schoolEcosystemRelevant ?? null,
       decisionAuthority: a.assessment?.decisionAuthority ?? null,
-      schoolEcosystemRelevance:
-        a.assessment?.schoolEcosystemRelevance ?? null,
+      schoolEcosystemRelevance: a.assessment?.schoolEcosystemRelevance ?? null,
       confidence: null,
       indicators: a.assessment?.indicators ?? [],
       rationale: a.assessment?.rationale ?? null,
@@ -488,6 +472,14 @@ export class ExportService {
         ? `Warning: This export is based on a ${run.status} discovery run. Some data may be incomplete.`
         : null;
 
+    if (warnings.length > 0) {
+      logExportOperation(runId, format, scope, Date.now() - startTime, 0, false, {
+        runId,
+        stage: "completed_with_warnings",
+        warnings,
+      });
+    }
+
     const packageData: ExportPackage = {
       exportId: crypto.randomUUID(),
       format,
@@ -495,9 +487,7 @@ export class ExportService {
       scopeConfig,
       posts: scopeConfig.includePosts ? postRows : [],
       commenters: commenterRows,
-      relationships: scopeConfig.includeRelationships
-        ? relationshipRows
-        : [],
+      relationships: scopeConfig.includeRelationships ? relationshipRows : [],
       analyses: scopeConfig.includeAnalysis ? analysisRows : [],
       rankings: scopeConfig.includeRankings ? rankingRows : [],
       metadata: {
@@ -506,9 +496,7 @@ export class ExportService {
         recordCounts: {
           posts: scopeConfig.includePosts ? postRows.length : 0,
           commenters: commenterRows.length,
-          relationships: scopeConfig.includeRelationships
-            ? relationshipRows.length
-            : 0,
+          relationships: scopeConfig.includeRelationships ? relationshipRows.length : 0,
           analyses: scopeConfig.includeAnalysis ? analysisRows.length : 0,
           rankings: scopeConfig.includeRankings ? rankingRows.length : 0,
         },
@@ -516,6 +504,19 @@ export class ExportService {
       },
     };
 
+    const durationMs = Date.now() - startTime;
+    logExportOperation(
+      runId,
+      format,
+      scope,
+      durationMs,
+      packageData.metadata.recordCounts?.posts ?? 0,
+      true,
+      {
+        runId,
+        stage: "completed",
+      },
+    );
     return packageData;
   }
 
@@ -587,23 +588,26 @@ export class ExportService {
           ["format", packageData.format] as unknown as [string, string],
           ["generated_at", packageData.metadata.generatedAt] as unknown as [string, string],
           ["source", packageData.metadata.source] as unknown as [string, string],
-          ["total_posts", String(packageData.metadata.recordCounts.posts)] as unknown as [string, string],
-          [
-            "total_commenters",
-            String(packageData.metadata.recordCounts.commenters),
-          ] as unknown as [string, string],
+          ["total_posts", String(packageData.metadata.recordCounts.posts)] as unknown as [
+            string,
+            string,
+          ],
+          ["total_commenters", String(packageData.metadata.recordCounts.commenters)] as unknown as [
+            string,
+            string,
+          ],
           [
             "total_relationships",
             String(packageData.metadata.recordCounts.relationships),
           ] as unknown as [string, string],
-          [
-            "total_analyses",
-            String(packageData.metadata.recordCounts.analyses),
-          ] as unknown as [string, string],
-          [
-            "total_rankings",
-            String(packageData.metadata.recordCounts.rankings),
-          ] as unknown as [string, string],
+          ["total_analyses", String(packageData.metadata.recordCounts.analyses)] as unknown as [
+            string,
+            string,
+          ],
+          ["total_rankings", String(packageData.metadata.recordCounts.rankings)] as unknown as [
+            string,
+            string,
+          ],
           [
             "partial_extraction_warning",
             packageData.metadata.partialExtractionWarning ?? "",
@@ -620,12 +624,7 @@ export class ExportService {
     packageData: ExportPackage,
     scopeConfig: ExportScopeConfig,
   ): string {
-    const json = buildJsonExport(
-      packageData.exportId,
-      run,
-      scopeConfig,
-      packageData,
-    );
+    const json = buildJsonExport(packageData.exportId, run, scopeConfig, packageData);
     return JSON.stringify(json, null, 2);
   }
 }

@@ -28,7 +28,7 @@ export class SupabaseRestGateway implements SupabaseGateway {
     private readonly config: SupabaseConfig,
     options: GatewayOptions = {},
   ) {
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.timeoutMs = options.timeoutMs ?? 10_000;
   }
 
@@ -64,7 +64,11 @@ export class SupabaseRestGateway implements SupabaseGateway {
         latencyMs: Date.now() - startedAt,
         message: null,
       };
-    } catch {
+    } catch (error) {
+      console.error(
+        "Supabase health check failed:",
+        error instanceof Error ? error.message : String(error),
+      );
       return {
         name: "supabase",
         status: "error",

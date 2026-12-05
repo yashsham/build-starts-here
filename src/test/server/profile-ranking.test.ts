@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test doubles use dynamic repository payloads */
 // @vitest-environment node
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
@@ -61,17 +62,19 @@ function makeAssessment(overrides: Partial<ProfileAssessment> = {}): ProfileAsse
   };
 }
 
-function makeSemanticResult(overrides: Partial<{
-  categorySimilarities: Array<{
-    categoryId: string;
-    categoryLabel: string;
-    similarity: number;
-    evidence: string[];
-    source: string;
-  }>;
-  maxSimilarity: number;
-  bestMatchCategory: string | null;
-}> = {}): {
+function makeSemanticResult(
+  overrides: Partial<{
+    categorySimilarities: Array<{
+      categoryId: string;
+      categoryLabel: string;
+      similarity: number;
+      evidence: string[];
+      source: string;
+    }>;
+    maxSimilarity: number;
+    bestMatchCategory: string | null;
+  }> = {},
+): {
   categorySimilarities: Array<{
     categoryId: string;
     categoryLabel: string;
@@ -130,8 +133,12 @@ function createFakeRepositories(): {
   const savedScores: any[] = [];
   return {
     discoveryRuns: {
-      async create() { throw new Error("not used"); },
-      async save() { throw new Error("not used"); },
+      async create() {
+        throw new Error("not used");
+      },
+      async save() {
+        throw new Error("not used");
+      },
       async findById(id: string) {
         return {
           id,
@@ -148,13 +155,22 @@ function createFakeRepositories(): {
         };
       },
       async listByWorkspace() {
-        return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } };
+        return {
+          items: [],
+          pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+        };
       },
     },
     commenterProfiles: {
-      async upsert() { throw new Error("not used"); },
-      async upsertMany() { return []; },
-      async findById() { return null; },
+      async upsert() {
+        throw new Error("not used");
+      },
+      async upsertMany() {
+        return [];
+      },
+      async findById() {
+        return null;
+      },
       async findByRun() {
         return {
           items: [],
@@ -163,9 +179,14 @@ function createFakeRepositories(): {
       },
     },
     profileAnalyses: {
-      async save() { throw new Error("not used"); },
+      async save() {
+        throw new Error("not used");
+      },
       async listByRun() {
-        return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } };
+        return {
+          items: [],
+          pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+        };
       },
       async findByRunAndCommenter() {
         return null;
@@ -284,12 +305,12 @@ describe("EvidenceStrengthEvaluator", () => {
   const evaluator = new EvidenceStrengthEvaluator();
 
   it("returns strong strength for direct LLM evidence", () => {
-    const result = evaluator.evaluateEvidenceStrength(
-      "school_ecosystem",
-      makeAssessment(),
-      null,
-      { currentRole: "Education Consultant", organization: "School Advisory Ltd", headline: null, location: null },
-    );
+    const result = evaluator.evaluateEvidenceStrength("school_ecosystem", makeAssessment(), null, {
+      currentRole: "Education Consultant",
+      organization: "School Advisory Ltd",
+      headline: null,
+      location: null,
+    });
     expect(result.strength).toBe("strong");
     expect(result.score).toBeGreaterThanOrEqual(80);
   });
@@ -298,7 +319,13 @@ describe("EvidenceStrengthEvaluator", () => {
     const result = evaluator.evaluateEvidenceStrength(
       "school_ecosystem",
       null,
-      { categoryId: "education_consultant", categoryLabel: "Consultant", similarity: 0.8, evidence: [], source: "embedding" },
+      {
+        categoryId: "education_consultant",
+        categoryLabel: "Consultant",
+        similarity: 0.8,
+        evidence: [],
+        source: "embedding",
+      },
       { currentRole: null, organization: null, headline: null, location: null },
     );
     expect(result.strength).toBe("weak");
@@ -306,12 +333,12 @@ describe("EvidenceStrengthEvaluator", () => {
   });
 
   it("returns none strength for no evidence", () => {
-    const result = evaluator.evaluateEvidenceStrength(
-      "school_ecosystem",
-      null,
-      null,
-      { currentRole: null, organization: null, headline: null, location: null },
-    );
+    const result = evaluator.evaluateEvidenceStrength("school_ecosystem", null, null, {
+      currentRole: null,
+      organization: null,
+      headline: null,
+      location: null,
+    });
     expect(result.strength).toBe("none");
     expect(result.score).toBe(0);
   });
@@ -321,38 +348,32 @@ describe("ScoringDimensionEvaluator", () => {
   const evaluator = new ScoringDimensionEvaluator();
 
   it("scores school ecosystem dimension with LLM evidence", () => {
-    const result = evaluator.evaluateDimension(
-      "school_ecosystem",
-      30,
-      makeAssessment(),
-      null,
-      { currentRole: "Education Consultant", organization: "School Advisory Ltd", headline: null },
-    );
+    const result = evaluator.evaluateDimension("school_ecosystem", 30, makeAssessment(), null, {
+      currentRole: "Education Consultant",
+      organization: "School Advisory Ltd",
+      headline: null,
+    });
     expect(result.score).toBeGreaterThan(0);
     expect(result.weight).toBe(30);
     expect(result.weightedScore).toBe(Math.round(result.score * 0.3));
   });
 
   it("handles missing assessment", () => {
-    const result = evaluator.evaluateDimension(
-      "school_ecosystem",
-      30,
-      null,
-      null,
-      { currentRole: null, organization: null, headline: null },
-    );
+    const result = evaluator.evaluateDimension("school_ecosystem", 30, null, null, {
+      currentRole: null,
+      organization: null,
+      headline: null,
+    });
     expect(result.score).toBe(0);
     expect(result.confidence).toBe("low");
   });
 
   it("tracks missing evidence fields", () => {
-    const result = evaluator.evaluateDimension(
-      "school_ecosystem",
-      30,
-      null,
-      null,
-      { currentRole: null, organization: null, headline: null },
-    );
+    const result = evaluator.evaluateDimension("school_ecosystem", 30, null, null, {
+      currentRole: null,
+      organization: null,
+      headline: null,
+    });
     expect(result.missingEvidence).toContain("currentRole");
     expect(result.missingEvidence).toContain("organization");
   });
@@ -366,12 +387,27 @@ describe("RankingExplanationBuilder", () => {
       commenterId: "profile-1",
       overallScore: 85,
       dimensionScores: [
-        { dimension: "school_ecosystem", score: 90, weight: 30, weightedScore: 27, evidence: ["Education consultant"], evidenceReferences: [], missingEvidence: [], confidence: "high" },
+        {
+          dimension: "school_ecosystem",
+          score: 90,
+          weight: 30,
+          weightedScore: 27,
+          evidence: ["Education consultant"],
+          evidenceReferences: [],
+          missingEvidence: [],
+          confidence: "high",
+        },
       ],
       evidenceStrength: [],
       relevanceCategory: "high",
       confidence: "high",
-      explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" },
+      explanation: {
+        summary: "",
+        positiveEvidence: [],
+        missingEvidence: [],
+        conflictingEvidence: [],
+        methodology: "",
+      },
       rankingVersion: "v1",
       computedAt: "2026-12-01T00:00:00.000Z",
       warnings: [],
@@ -389,7 +425,13 @@ describe("RankingExplanationBuilder", () => {
       evidenceStrength: [],
       relevanceCategory: "insufficient_evidence",
       confidence: "low",
-      explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" },
+      explanation: {
+        summary: "",
+        positiveEvidence: [],
+        missingEvidence: [],
+        conflictingEvidence: [],
+        methodology: "",
+      },
       rankingVersion: "v1",
       computedAt: "2026-12-01T00:00:00.000Z",
       warnings: [],
@@ -404,12 +446,46 @@ describe("RelevanceScoringService", () => {
     const repos = createFakeRepositories();
     expect(() => {
       new RelevanceScoringService(
-        { appEnv: "test", appVersion: "test", requestTimeoutMs: 5000, defaultWorkspaceId: "ws", supabase: null, ai: { groq: { enabled: false, apiKey: null, baseUrl: "", model: "" }, nvidia: { enabled: false, apiKey: null, baseUrl: "", model: "" }, embedding: { enabled: false, providerId: null, modelId: null, baseUrl: null, dimensions: null, apiKey: null }, gatewayUrl: null, gatewayToken: null }, providers: { discovery: "demo", licensed: null } },
+        {
+          appEnv: "test",
+          appVersion: "test",
+          requestTimeoutMs: 5000,
+          defaultWorkspaceId: "ws",
+          supabase: null,
+          ai: {
+            groq: { enabled: false, apiKey: null, baseUrl: "", model: "" },
+            nvidia: { enabled: false, apiKey: null, baseUrl: "", model: "" },
+            embedding: {
+              enabled: false,
+              providerId: null,
+              modelId: null,
+              baseUrl: null,
+              dimensions: null,
+              apiKey: null,
+            },
+            gatewayUrl: null,
+            gatewayToken: null,
+          },
+          langsmith: {
+            endpoint: "https://api.smith.langchain.com",
+            apiKey: null,
+            projectName: "linkedinedxso",
+            enabled: false,
+          },
+          corsOrigins: ["http://localhost:5173"],
+          providers: { discovery: "demo", licensed: null },
+        },
         createFakeGateway(),
         repos,
         {
           ...DEFAULT_RANKING_CONFIGURATION,
-          weights: { school_ecosystem: 50, decision_maker_relationships: 25, k12_b2b_professional: 20, multi_school_experience: 15, evidence_strength: 10 }, // sums to 120
+          weights: {
+            school_ecosystem: 50,
+            decision_maker_relationships: 25,
+            k12_b2b_professional: 20,
+            multi_school_experience: 15,
+            evidence_strength: 10,
+          }, // sums to 120
         },
       );
     }).toThrow();
@@ -422,7 +498,35 @@ describe("RelevanceScoringService", () => {
       pagination: { limit: 100, offset: 0, total: 0, hasMore: false, nextOffset: null },
     });
     const service = new RelevanceScoringService(
-      { appEnv: "test", appVersion: "test", requestTimeoutMs: 5000, defaultWorkspaceId: "ws", supabase: null, ai: { groq: { enabled: false, apiKey: null, baseUrl: "", model: "" }, nvidia: { enabled: false, apiKey: null, baseUrl: "", model: "" }, embedding: { enabled: false, providerId: null, modelId: null, baseUrl: null, dimensions: null, apiKey: null }, gatewayUrl: null, gatewayToken: null }, providers: { discovery: "demo", licensed: null } },
+      {
+        appEnv: "test",
+        appVersion: "test",
+        requestTimeoutMs: 5000,
+        defaultWorkspaceId: "ws",
+        supabase: null,
+        ai: {
+          groq: { enabled: false, apiKey: null, baseUrl: "", model: "" },
+          nvidia: { enabled: false, apiKey: null, baseUrl: "", model: "" },
+          embedding: {
+            enabled: false,
+            providerId: null,
+            modelId: null,
+            baseUrl: null,
+            dimensions: null,
+            apiKey: null,
+          },
+          gatewayUrl: null,
+          gatewayToken: null,
+        },
+        langsmith: {
+          endpoint: "https://api.smith.langchain.com",
+          apiKey: null,
+          projectName: "linkedinedxso",
+          enabled: false,
+        },
+        corsOrigins: ["http://localhost:5173"],
+        providers: { discovery: "demo", licensed: null },
+      },
       createFakeGateway(),
       repos,
     );
@@ -444,8 +548,41 @@ describe("RankingService", () => {
   const repos = createFakeRepositories();
   const service = new RankingService({
     commenterProfiles: repos.commenterProfiles,
-    postCommenterRelationships: { async createManyIfAbsent() { return { inserted: 0, skipped: 0 }; }, async listByRun() { return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } }; }, async listByPost() { return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } }; }, async listByCommenter() { return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } }; } },
-    discoveredPosts: { async upsertMany() {}, async listByRun() { return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } }; }, async countByRun() { return 0; } },
+    postCommenterRelationships: {
+      async createManyIfAbsent() {
+        return { inserted: 0, skipped: 0 };
+      },
+      async listByRun() {
+        return {
+          items: [],
+          pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+        };
+      },
+      async listByPost() {
+        return {
+          items: [],
+          pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+        };
+      },
+      async listByCommenter() {
+        return {
+          items: [],
+          pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+        };
+      },
+    },
+    discoveredPosts: {
+      async upsertMany() {},
+      async listByRun() {
+        return {
+          items: [],
+          pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+        };
+      },
+      async countByRun() {
+        return 0;
+      },
+    },
   });
 
   it("ranks profiles by score descending", () => {
@@ -462,9 +599,60 @@ describe("RankingService", () => {
       profilesFailed: 0,
       rankingConfiguration: DEFAULT_RANKING_CONFIGURATION,
       perProfile: [
-        { commenterId: "p1", overallScore: 50, dimensionScores: [], evidenceStrength: [], relevanceCategory: "low", confidence: "medium", explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" }, rankingVersion: "v1", computedAt: "2026-12-01T00:00:00.000Z", warnings: [] },
-        { commenterId: "p2", overallScore: 90, dimensionScores: [], evidenceStrength: [], relevanceCategory: "high", confidence: "high", explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" }, rankingVersion: "v1", computedAt: "2026-12-01T00:00:00.000Z", warnings: [] },
-        { commenterId: "p3", overallScore: 30, dimensionScores: [], evidenceStrength: [], relevanceCategory: "low", confidence: "low", explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" }, rankingVersion: "v1", computedAt: "2026-12-01T00:00:00.000Z", warnings: [] },
+        {
+          commenterId: "p1",
+          overallScore: 50,
+          dimensionScores: [],
+          evidenceStrength: [],
+          relevanceCategory: "low",
+          confidence: "medium",
+          explanation: {
+            summary: "",
+            positiveEvidence: [],
+            missingEvidence: [],
+            conflictingEvidence: [],
+            methodology: "",
+          },
+          rankingVersion: "v1",
+          computedAt: "2026-12-01T00:00:00.000Z",
+          warnings: [],
+        },
+        {
+          commenterId: "p2",
+          overallScore: 90,
+          dimensionScores: [],
+          evidenceStrength: [],
+          relevanceCategory: "high",
+          confidence: "high",
+          explanation: {
+            summary: "",
+            positiveEvidence: [],
+            missingEvidence: [],
+            conflictingEvidence: [],
+            methodology: "",
+          },
+          rankingVersion: "v1",
+          computedAt: "2026-12-01T00:00:00.000Z",
+          warnings: [],
+        },
+        {
+          commenterId: "p3",
+          overallScore: 30,
+          dimensionScores: [],
+          evidenceStrength: [],
+          relevanceCategory: "low",
+          confidence: "low",
+          explanation: {
+            summary: "",
+            positiveEvidence: [],
+            missingEvidence: [],
+            conflictingEvidence: [],
+            methodology: "",
+          },
+          rankingVersion: "v1",
+          computedAt: "2026-12-01T00:00:00.000Z",
+          warnings: [],
+        },
       ],
       warnings: [],
       error: null,
@@ -492,8 +680,42 @@ describe("RankingService", () => {
       profilesFailed: 0,
       rankingConfiguration: DEFAULT_RANKING_CONFIGURATION,
       perProfile: [
-        { commenterId: "p1", overallScore: 80, dimensionScores: [], evidenceStrength: [], relevanceCategory: "high", confidence: "high", explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" }, rankingVersion: "v1", computedAt: "2026-12-01T00:00:00.000Z", warnings: [] },
-        { commenterId: "p2", overallScore: 80, dimensionScores: [], evidenceStrength: [], relevanceCategory: "high", confidence: "high", explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" }, rankingVersion: "v1", computedAt: "2026-12-01T00:00:00.000Z", warnings: [] },
+        {
+          commenterId: "p1",
+          overallScore: 80,
+          dimensionScores: [],
+          evidenceStrength: [],
+          relevanceCategory: "high",
+          confidence: "high",
+          explanation: {
+            summary: "",
+            positiveEvidence: [],
+            missingEvidence: [],
+            conflictingEvidence: [],
+            methodology: "",
+          },
+          rankingVersion: "v1",
+          computedAt: "2026-12-01T00:00:00.000Z",
+          warnings: [],
+        },
+        {
+          commenterId: "p2",
+          overallScore: 80,
+          dimensionScores: [],
+          evidenceStrength: [],
+          relevanceCategory: "high",
+          confidence: "high",
+          explanation: {
+            summary: "",
+            positiveEvidence: [],
+            missingEvidence: [],
+            conflictingEvidence: [],
+            methodology: "",
+          },
+          rankingVersion: "v1",
+          computedAt: "2026-12-01T00:00:00.000Z",
+          warnings: [],
+        },
       ],
       warnings: [],
       error: null,
@@ -523,7 +745,13 @@ describe("RankingService", () => {
         evidenceStrength: [],
         relevanceCategory: "high",
         confidence: "high",
-        explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" },
+        explanation: {
+          summary: "",
+          positiveEvidence: [],
+          missingEvidence: [],
+          conflictingEvidence: [],
+          methodology: "",
+        },
         rankingVersion: "v1",
         computedAt: "2026-12-01T00:00:00.000Z",
         warnings: [],
@@ -552,8 +780,42 @@ describe("RankingService", () => {
       profilesFailed: 0,
       rankingConfiguration: DEFAULT_RANKING_CONFIGURATION,
       perProfile: [
-        { commenterId: "p1", overallScore: 90, dimensionScores: [], evidenceStrength: [], relevanceCategory: "high", confidence: "high", explanation: { summary: "", positiveEvidence: ["Education consultant"], missingEvidence: [], conflictingEvidence: [], methodology: "" }, rankingVersion: "v1", computedAt: "2026-12-01T00:00:00.000Z", warnings: [] },
-        { commenterId: "p2", overallScore: 30, dimensionScores: [], evidenceStrength: [], relevanceCategory: "low", confidence: "low", explanation: { summary: "", positiveEvidence: [], missingEvidence: [], conflictingEvidence: [], methodology: "" }, rankingVersion: "v1", computedAt: "2026-12-01T00:00:00.000Z", warnings: [] },
+        {
+          commenterId: "p1",
+          overallScore: 90,
+          dimensionScores: [],
+          evidenceStrength: [],
+          relevanceCategory: "high",
+          confidence: "high",
+          explanation: {
+            summary: "",
+            positiveEvidence: ["Education consultant"],
+            missingEvidence: [],
+            conflictingEvidence: [],
+            methodology: "",
+          },
+          rankingVersion: "v1",
+          computedAt: "2026-12-01T00:00:00.000Z",
+          warnings: [],
+        },
+        {
+          commenterId: "p2",
+          overallScore: 30,
+          dimensionScores: [],
+          evidenceStrength: [],
+          relevanceCategory: "low",
+          confidence: "low",
+          explanation: {
+            summary: "",
+            positiveEvidence: [],
+            missingEvidence: [],
+            conflictingEvidence: [],
+            methodology: "",
+          },
+          rankingVersion: "v1",
+          computedAt: "2026-12-01T00:00:00.000Z",
+          warnings: [],
+        },
       ],
       warnings: [],
       error: null,
@@ -568,10 +830,27 @@ describe("deterministic scoring", () => {
   it("produces identical results for same inputs", () => {
     const evaluator = new ScoringDimensionEvaluator();
     const assessment = makeAssessment();
-    const enrichmentFields = { currentRole: "Education Consultant", organization: "School Advisory Ltd", headline: null, location: null };
+    const enrichmentFields = {
+      currentRole: "Education Consultant",
+      organization: "School Advisory Ltd",
+      headline: null,
+      location: null,
+    };
 
-    const result1 = evaluator.evaluateDimension("school_ecosystem", 30, assessment, null, enrichmentFields);
-    const result2 = evaluator.evaluateDimension("school_ecosystem", 30, assessment, null, enrichmentFields);
+    const result1 = evaluator.evaluateDimension(
+      "school_ecosystem",
+      30,
+      assessment,
+      null,
+      enrichmentFields,
+    );
+    const result2 = evaluator.evaluateDimension(
+      "school_ecosystem",
+      30,
+      assessment,
+      null,
+      enrichmentFields,
+    );
 
     expect(result1.score).toBe(result2.score);
     expect(result1.weightedScore).toBe(result2.weightedScore);

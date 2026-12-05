@@ -1,7 +1,23 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Bell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, Sparkles, User, ChevronDown } from "lucide-react";
+import {
+  Bell,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  Sparkles,
+  User,
+  ChevronDown,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth";
 
 interface AppHeaderProps {
@@ -105,7 +121,10 @@ export function AppHeader({
                 Settings
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={handleSignOut} className="text-destructive focus:text-destructive">
+              <DropdownMenuItem
+                onClick={handleSignOut}
+                className="text-destructive focus:text-destructive"
+              >
                 <LogOut className="size-4 mr-2" />
                 Sign out
               </DropdownMenuItem>

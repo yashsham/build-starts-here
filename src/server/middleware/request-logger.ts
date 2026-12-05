@@ -15,12 +15,15 @@ export function requestLogger(logger: Logger): MiddlewareHandler<AppBindings> {
 
     if (context.error) return;
 
+    const durationMs = Date.now() - startedAt;
+
     logger.info("http.request", {
-      requestId: context.get("requestId"),
+      requestId: context.get("requestId") ?? "unknown",
       method: context.req.method,
       path: context.req.path,
       status: context.res.status,
-      durationMs: Date.now() - startedAt,
+      durationMs,
+      duration: `${durationMs}ms`,
     });
   };
 }

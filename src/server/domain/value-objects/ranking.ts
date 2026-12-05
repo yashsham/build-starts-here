@@ -14,7 +14,11 @@
  * configurable and reproducible.
  */
 
-import type { ProfileAssessment, AnalysisEvidence, AnalysisConfidence } from "../entities/profile-analysis";
+import type {
+  ProfileAssessment,
+  AnalysisEvidence,
+  AnalysisConfidence,
+} from "../entities/profile-analysis";
 import type { CategorySimilarity, ProfileSimilarityResult } from "./semantic";
 import type { SchoolEcosystemIndicator } from "./ai-analysis";
 
@@ -22,6 +26,19 @@ export type { AnalysisConfidence };
 
 /** Relevance category thresholds. */
 export type RelevanceCategory = "high" | "medium" | "low" | "insufficient_evidence";
+
+/** All valid ranking relevance categories, in display order. */
+export const RANKING_RELEVANCE_CATEGORIES: readonly RelevanceCategory[] = [
+  "high",
+  "medium",
+  "low",
+  "insufficient_evidence",
+];
+
+/** Type guard for the ranking relevance category union. */
+export function isRankingRelevanceCategory(value: string): value is RelevanceCategory {
+  return (RANKING_RELEVANCE_CATEGORIES as readonly string[]).includes(value);
+}
 
 /** Ranking lifecycle statuses. */
 export type RankingStatus = "pending" | "running" | "completed" | "partial" | "failed";
@@ -152,9 +169,10 @@ export const DEFAULT_RANKING_CONFIGURATION: RankingConfiguration = {
 };
 
 /** Validate that weights sum to 100 and all dimensions are present. */
-export function validateRankingConfiguration(
-  config: RankingConfiguration,
-): { valid: boolean; errors: string[] } {
+export function validateRankingConfiguration(config: RankingConfiguration): {
+  valid: boolean;
+  errors: string[];
+} {
   const errors: string[] = [];
   const dimensions: ScoringDimension[] = [
     "school_ecosystem",

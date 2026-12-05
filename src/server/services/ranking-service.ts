@@ -20,6 +20,7 @@ import type {
   PostCommenterRelationshipRepository,
   DiscoveredPostRepository,
 } from "../domain/interfaces/repositories";
+import { logDiscoveryStage } from "../utils/loggers";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -59,16 +60,27 @@ export class RankingService {
   private readonly relationshipRepository: PostCommenterRelationshipRepository;
   private readonly discoveredPostRepository: DiscoveredPostRepository;
 
-  constructor(
-    repositories: {
-      commenterProfiles: CommenterProfileRepository;
-      postCommenterRelationships: PostCommenterRelationshipRepository;
-      discoveredPosts: DiscoveredPostRepository;
-    },
-  ) {
+  constructor(repositories: {
+    commenterProfiles: CommenterProfileRepository;
+    postCommenterRelationships: PostCommenterRelationshipRepository;
+    discoveredPosts: DiscoveredPostRepository;
+  }) {
     this.commenterProfileRepository = repositories.commenterProfiles;
     this.relationshipRepository = repositories.postCommenterRelationships;
     this.discoveredPostRepository = repositories.discoveredPosts;
+  }
+
+  /**
+   * Log a ranking stage execution.
+   * @param runId - Discovery run ID
+   * @param profileCount - Number of profiles ranked
+   * @param durationMs - Duration in milliseconds
+   */
+  private logRankingStage(runId: string, profileCount: number, durationMs: number): void {
+    logDiscoveryStage(runId, "ranking", "completed", durationMs, undefined, {
+      runId,
+      profilesScored: profileCount,
+    });
   }
 
   /**
@@ -80,6 +92,8 @@ export class RankingService {
     filter: RankingFilter,
     pagination: { limit: number; offset: number },
   ): PaginatedRanking {
+    const stageStartTime = Date.now();
+
     // Build entries from scoring results
     const entries: RankedProfileEntry[] = results.perProfile.map((r) => ({
       rank: 0, // will be assigned after sorting
@@ -94,7 +108,7 @@ export class RankingService {
     }));
 
     // Apply filters
-    let filtered = entries.filter((e) => this.passesFilter(e, filter));
+    const filtered = entries.filter((e) => this.passesFilter(e, filter));
 
     // Sort deterministically: by overallScore desc, then commenterId asc
     filtered.sort((a, b) => {
@@ -131,6 +145,8 @@ export class RankingService {
       associatedPosts: [], // populated by caller via separate method if needed
     }));
 
+    const durationMs = Date.now() - stageStartTime;
+    this.logRankingStage(results.runId, results.perProfile.length, durationMs);
     return {
       items: entriesWithPosts,
       pagination: {
@@ -151,10 +167,7 @@ export class RankingService {
   /**
    * Check if an entry passes the filter criteria.
    */
-  private passesFilter(
-    entry: RankedProfileEntry,
-    filter: RankingFilter,
-  ): boolean {
+  private passesFilter(entry: RankedProfileEntry, filter: RankingFilter): boolean {
     if (filter.category && entry.relevanceCategory !== filter.category) {
       return false;
     }
@@ -228,17 +241,18 @@ export class RankingService {
   ): Promise<RankedProfileEntry[]> {
     // Batch load all relationships for these commenters in this run
     const commenterIds = entries.map((e) => e.commenterId);
-    const allPosts: Map<string, Array<{ postId: string; postUrl: string | null; commentedAt: string | null }>> = new Map();
+    const allPosts: Map<
+      string,
+      Array<{ postId: string; postUrl: string | null; commentedAt: string | null }>
+    > = new Map();
 
     for (const commenterId of commenterIds) {
-      const relationships = await this.relationshipRepository.listByCommenter(
-        commenterId,
-        { limit: 10, offset: 0 },
-      );
+      const relationships = await this.relationshipRepository.listByCommenter(commenterId, {
+        limit: 10,
+        offset: 0,
+      });
 
-      const postIds = relationships.items
-        .filter((r) => r.runId === runId)
-        .map((r) => r.postId);
+      const postIds = relationships.items.filter((r) => r.runId === runId).map((r) => r.postId);
 
       if (postIds.length === 0) {
         allPosts.set(commenterId, []);

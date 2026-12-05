@@ -25,15 +25,24 @@ const TARGET_CATEGORY_VERSION = "v1";
  * target embeddings.
  */
 const CATEGORY_DESCRIPTIONS: Record<string, string> = {
-  education_consultant: "Education consultant or advisor who works with schools, providing consulting, advisory services, curriculum development, or educational strategy to school districts, multi-academy trusts, or individual schools.",
-  former_principal: "Former school principal, headteacher, or executive headteacher who previously led a school or academy and now works in education consulting, advisory, or governance.",
-  school_director: "School director or director of studies who oversees academic programs, curriculum, or operations at a school, academy trust, or educational institution.",
-  school_owner: "School owner or founder who established and owns an educational institution, independent school, academy, or education business.",
-  trustee: "School trustee or board member who serves on the governing board of a school, academy trust, or multi-academy trust with governance and oversight responsibilities.",
-  education_entrepreneur: "Education entrepreneur or founder who created an EdTech company, education startup, or education-focused business serving schools and educators.",
-  school_network_professional: "School-network professional who works across multiple schools, academy trusts, or school groups in operations, IT, digital transformation, or network management.",
-  multi_school_experience: "Professional with experience working across multiple schools, academy trusts, or school districts in any capacity including operations, leadership, or consulting.",
-  school_decision_maker_relationships: "Professional with direct relationships with school decision-makers including headteachers, principals, school boards, trust executives, or school procurement decision-makers.",
+  education_consultant:
+    "Education consultant or advisor who works with schools, providing consulting, advisory services, curriculum development, or educational strategy to school districts, multi-academy trusts, or individual schools.",
+  former_principal:
+    "Former school principal, headteacher, or executive headteacher who previously led a school or academy and now works in education consulting, advisory, or governance.",
+  school_director:
+    "School director or director of studies who oversees academic programs, curriculum, or operations at a school, academy trust, or educational institution.",
+  school_owner:
+    "School owner or founder who established and owns an educational institution, independent school, academy, or education business.",
+  trustee:
+    "School trustee or board member who serves on the governing board of a school, academy trust, or multi-academy trust with governance and oversight responsibilities.",
+  education_entrepreneur:
+    "Education entrepreneur or founder who created an EdTech company, education startup, or education-focused business serving schools and educators.",
+  school_network_professional:
+    "School-network professional who works across multiple schools, academy trusts, or school groups in operations, IT, digital transformation, or network management.",
+  multi_school_experience:
+    "Professional with experience working across multiple schools, academy trusts, or school districts in any capacity including operations, leadership, or consulting.",
+  school_decision_maker_relationships:
+    "Professional with direct relationships with school decision-makers including headteachers, principals, school boards, trust executives, or school procurement decision-makers.",
 };
 
 /**
@@ -48,7 +57,13 @@ const CATEGORY_KEYWORDS: Record<string, string[]> = {
   education_entrepreneur: ["entrepreneur", "founder", "edtech", "startup"],
   school_network_professional: ["academy trust", "school network", "multi-academy", "school group"],
   multi_school_experience: ["multiple schools", "several schools", "group of schools"],
-  school_decision_maker_relationships: ["headteacher", "principal", "school board", "procurement", "trust executive"],
+  school_decision_maker_relationships: [
+    "headteacher",
+    "principal",
+    "school board",
+    "procurement",
+    "trust executive",
+  ],
 };
 
 /**

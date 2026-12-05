@@ -181,6 +181,7 @@ export class AcquisitionService {
     postUrls?: string[],
     requestedPostLimit = MAX_POSTS_PER_RUN,
     idempotencyKey?: string,
+    userId?: string,
   ): Promise<PersistenceOutcome> {
     const runId = crypto.randomUUID();
     const startedAt = nowIso();
@@ -189,6 +190,7 @@ export class AcquisitionService {
     const run: DiscoveryRun = {
       id: runId,
       workspaceId,
+      userId: userId ?? null,
       phrase,
       sourceId: sourceConfig.sourceId,
       status: "running",

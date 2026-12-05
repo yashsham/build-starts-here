@@ -18,12 +18,9 @@ import type {
   SemanticDocument,
   TargetCategory,
   EmbeddingStatus,
+  EmbeddingProviderId,
 } from "../domain/value-objects/semantic";
-import type {
-  CommenterProfile,
-  ProfileAssessment,
-  ProfileAnalysis,
-} from "../domain/entities";
+import type { CommenterProfile, ProfileAssessment, ProfileAnalysis } from "../domain/entities";
 import type {
   CommenterProfileRepository,
   DiscoveryRunRepository,
@@ -37,6 +34,15 @@ import {
 } from "../utils/cosine-similarity";
 import { SystemClock } from "../utils/clock";
 import { createHash } from "node:crypto";
+import type { LangSmithTracer } from "./langsmith-tracer";
+
+/**
+ * Maps a provider implementation id onto the persisted provider identifier.
+ * Anything that is not the NVIDIA NIM adapter is recorded as "none".
+ */
+function toEmbeddingProviderId(providerId: string): EmbeddingProviderId {
+  return providerId === "nvidia" ? "nvidia" : "none";
+}
 
 const MAX_EVALUATION_CONCURRENCY = 3;
 const PROVIDER_TIMEOUT_MS = 30000;
@@ -79,6 +85,7 @@ export class HybridSemanticEvaluationService {
 
   private readonly maxConcurrency: number;
   private readonly timeoutMs: number;
+  private readonly tracer: LangSmithTracer | null;
 
   constructor(
     supabase: SupabaseGateway,
@@ -90,6 +97,7 @@ export class HybridSemanticEvaluationService {
     options: {
       maxConcurrency?: number;
       timeoutMs?: number;
+      tracer?: LangSmithTracer | null;
     } = {},
   ) {
     this.supabase = supabase;
@@ -98,6 +106,7 @@ export class HybridSemanticEvaluationService {
     this.profileAnalysisRepository = repositories.profileAnalyses;
     this.maxConcurrency = options.maxConcurrency ?? MAX_EVALUATION_CONCURRENCY;
     this.timeoutMs = options.timeoutMs ?? PROVIDER_TIMEOUT_MS;
+    this.tracer = options.tracer ?? null;
   }
 
   /**
@@ -155,6 +164,8 @@ export class HybridSemanticEvaluationService {
     expectedDimensions: number,
   ): Promise<AggregatedSemanticResult> {
     const startedAt = nowIso();
+    const parentRunId = crypto.randomUUID();
+    const startedAtMs = Date.now();
 
     const existingRun = await this.discoveryRunRepository.findById(runId);
     if (!existingRun) {
@@ -169,33 +180,37 @@ export class HybridSemanticEvaluationService {
 
     if (profiles.items.length === 0) {
       const completedAt = nowIso();
-      return {
-        runId,
-        workspaceId,
-        sourceId,
-        status: "completed",
-        startedAt,
-        completedAt,
-        totalProfiles: 0,
-        profilesEmbedded: 0,
-        profilesSkipped: 0,
-        profilesFailed: 0,
-        embeddingProvider: embeddingService.getProvider().id as any,
-        embeddingModel: embeddingService.getProvider().modelId,
-        embeddingDimensions: embeddingService.getProvider().dimensions,
-        providerLimitReached: false,
-        cacheHits: 0,
-        perProfile: [],
-        warnings: [],
-        error: null,
-      };
+      return this.withSemanticTrace(
+        {
+          runId,
+          workspaceId,
+          sourceId,
+          status: "completed",
+          startedAt,
+          completedAt,
+          totalProfiles: 0,
+          profilesEmbedded: 0,
+          profilesSkipped: 0,
+          profilesFailed: 0,
+          embeddingProvider: toEmbeddingProviderId(embeddingService.getProvider().id),
+          embeddingModel: embeddingService.getProvider().modelId,
+          embeddingDimensions: embeddingService.getProvider().dimensions,
+          providerLimitReached: false,
+          cacheHits: 0,
+          perProfile: [],
+          warnings: [],
+          error: null,
+        },
+        parentRunId,
+        startedAtMs,
+      );
     }
 
     // Step 2: Check if embedding provider is available
     const provider = embeddingService.getProvider();
     if (!provider.enabled) {
       // Fall back to LLM-only evaluation
-      return this.evaluateWithLLMFallback(
+      const fallbackResult = await this.evaluateWithLLMFallback(
         profiles.items,
         runId,
         workspaceId,
@@ -204,6 +219,7 @@ export class HybridSemanticEvaluationService {
         providerId,
         startedAt,
       );
+      return this.withSemanticTrace(fallbackResult, parentRunId, startedAtMs);
     }
 
     // Step 3: Build semantic documents from profiles
@@ -250,7 +266,7 @@ export class HybridSemanticEvaluationService {
     // Step 6-7: Calculate similarities and combine with LLM classification
     const perProfile: ProfileSimilarityResult[] = [];
     let profilesEmbedded = 0;
-    let profilesSkipped = 0;
+    const profilesSkipped = 0;
     let profilesFailed = 0;
     const warnings: string[] = [];
 
@@ -334,31 +350,81 @@ export class HybridSemanticEvaluationService {
     const overallStatus: EmbeddingStatus = allSkipped
       ? "skipped"
       : hasAnyFailure
-      ? "partial"
-      : "completed";
+        ? "partial"
+        : "completed";
 
-    return {
-      runId,
-      workspaceId,
-      sourceId,
-      status: overallStatus,
-      startedAt,
-      completedAt,
-      totalProfiles: profiles.items.length,
-      profilesEmbedded,
-      profilesSkipped,
-      profilesFailed,
-      embeddingProvider: provider.id as any,
-      embeddingModel: provider.modelId,
-      embeddingDimensions: provider.dimensions,
-      providerLimitReached,
-      cacheHits: embeddingResult.cacheHits,
-      perProfile,
-      warnings,
-      error: hasAnyFailure && profilesEmbedded === 0
-        ? { code: "EMBEDDING_FAILED", message: "All profile embeddings failed." }
-        : null,
-    };
+    return this.withSemanticTrace(
+      {
+        runId,
+        workspaceId,
+        sourceId,
+        status: overallStatus,
+        startedAt,
+        completedAt,
+        totalProfiles: profiles.items.length,
+        profilesEmbedded,
+        profilesSkipped,
+        profilesFailed,
+        embeddingProvider: toEmbeddingProviderId(provider.id),
+        embeddingModel: provider.modelId,
+        embeddingDimensions: provider.dimensions,
+        providerLimitReached,
+        cacheHits: embeddingResult.cacheHits,
+        perProfile,
+        warnings,
+        error:
+          hasAnyFailure && profilesEmbedded === 0
+            ? { code: "EMBEDDING_FAILED", message: "All profile embeddings failed." }
+            : null,
+      },
+      parentRunId,
+      startedAtMs,
+    );
+  }
+
+  /**
+   * Records the LangSmith parent run for a semantic evaluation and returns
+   * the unchanged result.
+   */
+  private async withSemanticTrace(
+    result: AggregatedSemanticResult,
+    parentRunId: string,
+    startedAtMs: number,
+  ): Promise<AggregatedSemanticResult> {
+    const tracer = this.tracer;
+    if (tracer?.enabled) {
+      const categories = new Map<string, number>();
+      for (const profile of result.perProfile) {
+        const category = profile.bestMatchCategory ?? "none";
+        categories.set(category, (categories.get(category) ?? 0) + 1);
+      }
+
+      await tracer.recordRun({
+        id: parentRunId,
+        name: "semantic_evaluation",
+        runType: "chain",
+        inputs: {
+          runId: result.runId,
+          profileCount: result.totalProfiles,
+          embeddingProvider: result.embeddingProvider,
+          embeddingModel: result.embeddingModel,
+          embeddingDimensions: result.embeddingDimensions,
+        },
+        outputs: {
+          evaluatedCount: result.perProfile.length,
+          categories: Object.fromEntries(categories),
+          status: result.status,
+          cacheHits: result.cacheHits,
+        },
+        startTime: startedAtMs,
+        endTime: Date.now(),
+        error: result.error ? new Error(result.error.message) : null,
+        tags: ["semantic_evaluation"],
+        metadata: { runId: result.runId },
+      });
+    }
+
+    return result;
   }
 
   /**
@@ -405,13 +471,7 @@ export class HybridSemanticEvaluationService {
       }
 
       // Convert LLM assessment to category similarities based on detected indicators
-      const categorySimilarities: Array<{
-        categoryId: string;
-        categoryLabel: string;
-        similarity: number;
-        evidence: string[];
-        source: "llm";
-      }> = [];
+      const categorySimilarities: CategorySimilarity[] = [];
 
       const indicatorMap: Record<string, string> = {
         education_consultant: "education_consultant",
@@ -430,8 +490,12 @@ export class HybridSemanticEvaluationService {
         categorySimilarities.push({
           categoryId,
           categoryLabel: categoryId,
-          similarity: llmAnalysis.assessment.confidence === "high" ? 0.8 :
-                       llmAnalysis.assessment.confidence === "medium" ? 0.6 : 0.4,
+          similarity:
+            llmAnalysis.assessment.confidence === "high"
+              ? 0.8
+              : llmAnalysis.assessment.confidence === "medium"
+                ? 0.6
+                : 0.4,
           evidence: llmAnalysis.assessment.evidence
             .filter((e) => e.field === indicator)
             .map((e) => e.quote),
@@ -439,19 +503,21 @@ export class HybridSemanticEvaluationService {
         });
       }
 
-      const maxSimilarity = categorySimilarities.length > 0
-        ? Math.max(...categorySimilarities.map((s) => s.similarity))
-        : 0;
+      const maxSimilarity =
+        categorySimilarities.length > 0
+          ? Math.max(...categorySimilarities.map((s) => s.similarity))
+          : 0;
 
       perProfile.push({
         commenterId: profile.id,
-        categorySimilarities: categorySimilarities as any,
+        categorySimilarities,
         maxSimilarity,
-        bestMatchCategory: maxSimilarity > 0
-          ? categorySimilarities.reduce((prev, curr) =>
-              curr.similarity > prev.similarity ? curr : prev
-            ).categoryId
-          : null,
+        bestMatchCategory:
+          maxSimilarity > 0
+            ? categorySimilarities.reduce((prev, curr) =>
+                curr.similarity > prev.similarity ? curr : prev,
+              ).categoryId
+            : null,
         embeddingError: null,
         warnings: ["Embeddings unavailable; using LLM classification fallback."],
       });
@@ -477,7 +543,7 @@ export class HybridSemanticEvaluationService {
       embeddingDimensions: 0,
       providerLimitReached: false,
       cacheHits: 0,
-      perProfile: perProfile as any,
+      perProfile,
       warnings: ["Embedding provider not configured; using LLM classification fallback."],
       error: null,
     };
@@ -607,21 +673,19 @@ export class HybridSemanticEvaluationService {
         const existing = similarities.find((s) => s.categoryId === categoryId);
 
         if (!existing) {
-          const llmConfidence = assessment.confidence === "high" ? 0.8 :
-                               assessment.confidence === "medium" ? 0.6 : 0.4;
+          const llmConfidence =
+            assessment.confidence === "high" ? 0.8 : assessment.confidence === "medium" ? 0.6 : 0.4;
           similarities.push({
             categoryId,
             categoryLabel: categoryId,
             similarity: llmConfidence,
-            evidence: assessment.evidence
-              .filter((e) => e.field === indicator)
-              .map((e) => e.quote),
+            evidence: assessment.evidence.filter((e) => e.field === indicator).map((e) => e.quote),
             source: "llm",
           });
         } else {
           // Both signals exist - check for conflict
-          const llmConfidence = assessment.confidence === "high" ? 0.8 :
-                               assessment.confidence === "medium" ? 0.6 : 0.4;
+          const llmConfidence =
+            assessment.confidence === "high" ? 0.8 : assessment.confidence === "medium" ? 0.6 : 0.4;
           const difference = Math.abs(existing.similarity - llmConfidence);
 
           if (difference > CONFLICT_THRESHOLD) {
@@ -647,7 +711,9 @@ export class HybridSemanticEvaluationService {
 
     // Flag weak similarity
     if (maxSimilarity > 0 && maxSimilarity < SIMILARITY_THRESHOLD) {
-      warnings.push(`Best match similarity ${maxSimilarity.toFixed(2)} is below threshold ${SIMILARITY_THRESHOLD}.`);
+      warnings.push(
+        `Best match similarity ${maxSimilarity.toFixed(2)} is below threshold ${SIMILARITY_THRESHOLD}.`,
+      );
     }
 
     return { similarities, maxSimilarity, bestMatchCategory, warnings };

@@ -230,6 +230,18 @@ function csvCell(value: string | number | null): string {
   return `"${text.replaceAll('"', '""')}"`;
 }
 
+/**
+ * Build the six workflow stages for a dataset.
+ *
+ * Exported so live API runs can reuse the same stage model as demo runs.
+ */
+export function createStagesForRun(
+  source: SourceType,
+  data: DiscoveryDataset | null,
+): WorkflowStage[] {
+  return createStages(source, data);
+}
+
 export const discoveryService: DiscoveryService = {
   createRun(input) {
     const phrase = input.phrase.trim() || DEFAULT_PHRASE;

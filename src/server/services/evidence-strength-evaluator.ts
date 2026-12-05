@@ -57,19 +57,14 @@ export class EvidenceStrengthEvaluator {
     }
 
     // Collect enrichment field evidence
-    const enrichmentEvidence = this.getEnrichmentEvidenceForDimension(
-      dimension,
-      enrichmentFields,
-    );
+    const enrichmentEvidence = this.getEnrichmentEvidenceForDimension(dimension, enrichmentFields);
     if (enrichmentEvidence.quotes.length > 0) {
       supportingQuotes.push(...enrichmentEvidence.quotes);
       sourceReferences.push(...enrichmentEvidence.references);
     }
 
     // Embedding similarity is supporting evidence only, not proof
-    const embeddingContribution = similarity
-      ? Math.round(similarity.similarity * 100)
-      : 0;
+    const embeddingContribution = similarity ? Math.round(similarity.similarity * 100) : 0;
 
     // Determine strength based on available evidence
     const hasDirectEvidence = supportingQuotes.length > 0;
@@ -79,20 +74,17 @@ export class EvidenceStrengthEvaluator {
       // Direct LLM evidence is the strongest signal
       strength = "strong";
       score = Math.min(80 + embeddingContribution * 0.2, 100);
-      rationale =
-        "Direct source-supported evidence from LLM assessment and profile fields.";
+      rationale = "Direct source-supported evidence from LLM assessment and profile fields.";
     } else if (hasSemanticEvidence) {
       // Semantic similarity alone is supporting evidence only
       strength = "weak";
       score = Math.round(embeddingContribution * 0.5);
-      rationale =
-        "Semantic similarity supports relevance but lacks direct source evidence.";
+      rationale = "Semantic similarity supports relevance but lacks direct source evidence.";
     } else if (Object.values(enrichmentFields).some((v) => v !== null)) {
       // Some profile fields exist but no direct evidence
       strength = "weak";
       score = 20;
-      rationale =
-        "Profile fields present but no direct evidence for this dimension.";
+      rationale = "Profile fields present but no direct evidence for this dimension.";
     } else {
       strength = "none";
       score = 0;
@@ -100,10 +92,7 @@ export class EvidenceStrengthEvaluator {
     }
 
     // Confidence is derived from evidence strength, not relevance
-    const strengthToConfidence: Record<
-      EvidenceStrength["strength"],
-      AnalysisConfidence
-    > = {
+    const strengthToConfidence: Record<EvidenceStrength["strength"], AnalysisConfidence> = {
       strong: "high",
       moderate: "medium",
       weak: "low",
@@ -158,9 +147,7 @@ export class EvidenceStrengthEvaluator {
 
     for (const indicator of indicators) {
       if (assessment.indicators.includes(indicator)) {
-        const matchingEvidence = assessment.evidence.filter(
-          (e) => e.field === indicator,
-        );
+        const matchingEvidence = assessment.evidence.filter((e) => e.field === indicator);
         for (const ev of matchingEvidence) {
           quotes.push(ev.quote);
           references.push(ev.sourceUrl ?? `profile-analysis:${indicator}`);

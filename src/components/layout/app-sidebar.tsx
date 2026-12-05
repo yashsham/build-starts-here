@@ -12,7 +12,7 @@ import {
   type LucideIcon,
   User,
 } from "lucide-react";
-import logoAsset from "@/assets/edxso-logo.png.asset.json";
+import { EdxsoLogo } from "@/components/layout/edxso-logo";
 import { useAuth } from "@/lib/auth";
 
 export interface NavItem {
@@ -41,7 +41,7 @@ export function BrandLockup({ collapsed = false }: { collapsed?: boolean }) {
       to="/"
       className={`flex items-center gap-3 transition-opacity hover:opacity-90 ${collapsed ? "justify-center" : ""}`}
     >
-      <img src={logoAsset.url} alt="EDXSO" className="h-auto w-[84px] shrink-0 object-contain" />
+      <EdxsoLogo className="h-auto w-[84px] shrink-0" />
       {!collapsed ? (
         <div className="min-w-0 border-l border-border pl-3">
           <p className="font-display text-sm font-semibold tracking-tight text-foreground">
@@ -120,7 +120,9 @@ export function AppSidebar({
             </div>
             {!collapsed ? (
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-foreground truncate">{user.email ?? "User"}</p>
+                <p className="text-xs font-semibold text-foreground truncate">
+                  {user.email ?? "User"}
+                </p>
                 <p className="truncate text-[10px] text-muted-foreground">{user.workspaceId}</p>
               </div>
             ) : null}

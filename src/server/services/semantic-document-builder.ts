@@ -8,7 +8,11 @@
  */
 
 import type { CommenterProfile } from "../domain/entities";
-import type { SemanticDocument, SemanticField, SemanticMetadata } from "../domain/value-objects/semantic";
+import type {
+  SemanticDocument,
+  SemanticField,
+  SemanticMetadata,
+} from "../domain/value-objects/semantic";
 import { createHash } from "node:crypto";
 
 const SEMANTIC_VERSION = "v1";
@@ -115,9 +119,7 @@ export class SemanticDocumentBuilder {
     }
 
     // Build content string: field name + value pairs, one per line
-    const content = fields
-      .map((f) => `${f.name}: ${f.value}`)
-      .join("\n");
+    const content = fields.map((f) => `${f.name}: ${f.value}`).join("\n");
 
     const metadata: SemanticMetadata = {
       modelId,

@@ -9,8 +9,9 @@
  * It does not silently substitute keyword matching.
  */
 
-import type { IEmbeddingProvider } from "../domain/value-objects/ai-analysis";
+import type { IEmbeddingContext, IEmbeddingProvider } from "../domain/value-objects/ai-analysis";
 import type { AiProviderConfig } from "../config/env";
+import type { LangSmithTracer } from "../services/langsmith-tracer";
 import { NvidiaEmbeddingAdapter } from "./nvidia-embedding.adapter";
 
 /**
@@ -25,7 +26,7 @@ export class NoopEmbeddingProvider implements IEmbeddingProvider {
 
   async embed(
     _texts: readonly string[],
-    _context: { requestId: string; signal?: AbortSignal },
+    _context: IEmbeddingContext,
   ): Promise<{
     vectors: number[][];
     modelId: string;
@@ -56,6 +57,7 @@ export function createEmbeddingProvider(
   baseUrl: string | null,
   dimensions: number | null,
   apiKey: string | null,
+  tracer?: LangSmithTracer | null,
 ): IEmbeddingProvider {
   if (!enabled || !providerId || !modelId || !baseUrl || !apiKey) {
     return new NoopEmbeddingProvider();
@@ -70,6 +72,7 @@ export function createEmbeddingProvider(
         enabled: true,
       } as unknown as AiProviderConfig,
       dimensions ?? null,
+      tracer,
     );
   }
 

@@ -16,7 +16,9 @@ import { createDiscoverySchema } from "../validators/discovery";
 import { sourceIdToKind } from "../utils/commenter-identity";
 import { sanitizeFilename, ExportFormat, ExportScopeConfig } from "../domain/value-objects/export";
 import { TargetCategoryRegistry } from "../services/target-category-registry";
-import { requireAuth } from "../middleware/auth";
+import { assertRunOwnership, requireAuth } from "../middleware/auth";
+import { isRankingRelevanceCategory } from "../domain/value-objects/ranking";
+import type { RankingFilter } from "../services/ranking-service";
 
 const COMPLETENESS_WEIGHTS: Record<string, number> = {
   displayName: 20,
@@ -154,6 +156,56 @@ export async function createDiscovery(
 }
 
 /**
+ * List discovery runs for the authenticated user's workspace.
+ *
+ * Used by the frontend history view. Results are scoped to the caller's
+ * workspace, so a user never sees another workspace's runs.
+ */
+export async function listDiscoveryRuns(
+  context: Context<AppBindings>,
+  container: AppContainer,
+): Promise<Response> {
+  const auth = requireAuth(context);
+  const pagination = parseQuery(context, paginationQuerySchema);
+
+  if (!container.supabase.configured) {
+    throw new DependencyError("Discovery requires a configured Supabase connection.", [
+      {
+        path: "endpoint",
+        message: "GET /api/v1/discovery",
+      },
+    ]);
+  }
+
+  const page = await container.repositories.discoveryRuns.listByWorkspace(
+    auth.workspaceId,
+    pagination,
+  );
+
+  return context.json(
+    {
+      data: {
+        runs: page.items.map((run) => ({
+          id: run.id,
+          phrase: run.phrase,
+          sourceId: run.sourceId,
+          status: run.status,
+          createdAt: run.createdAt,
+          counts: run.counts,
+        })),
+        pagination: page.pagination,
+      },
+      meta: {
+        requestId: context.get("requestId"),
+        timestamp: container.clock.nowIso(),
+        pagination: page.pagination,
+      },
+    },
+    200,
+  );
+}
+
+/**
  * Get a discovery run by ID.
  * Verifies ownership through RLS and authenticated context.
  */
@@ -179,12 +231,8 @@ export async function getDiscovery(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership (defense in depth)
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership (defense in depth on top of RLS)
+  assertRunOwnership(auth, run);
 
   const commenterExtraction = {
     status: run.status as "pending" | "running" | "completed" | "partial" | "failed",
@@ -232,12 +280,8 @@ export async function extractCommenters(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const sourceKind = sourceIdToKind(run.sourceId);
 
@@ -296,12 +340,8 @@ export async function getDiscoveryCommenter(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const profile = await container.repositories.commenterProfiles.findById(profileId);
   if (!profile) {
@@ -431,12 +471,8 @@ export async function analyseProfiles(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const result = await container.profileAnalysis.analyseProfilesForRun(
     auth.workspaceId,
@@ -489,12 +525,8 @@ export async function getAnalysis(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const pagination = parseQuery(context, paginationQuerySchema);
   const analyses = await container.repositories.profileAnalyses.listByRun(id, pagination);
@@ -548,12 +580,8 @@ export async function evaluateSemanticSimilarity(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const targetCategoryRegistry = new TargetCategoryRegistry();
   const targetCategories = targetCategoryRegistry.getAllCategories().map((c) => ({
@@ -641,12 +669,15 @@ export async function getSemanticEvaluation(
   const { id } = params;
 
   if (!container.supabase.configured) {
-    throw new DependencyError("Semantic evaluation results require a configured Supabase connection.", [
-      {
-        path: "endpoint",
-        message: "GET /api/v1/discovery/:id/semantic-evaluation",
-      },
-    ]);
+    throw new DependencyError(
+      "Semantic evaluation results require a configured Supabase connection.",
+      [
+        {
+          path: "endpoint",
+          message: "GET /api/v1/discovery/:id/semantic-evaluation",
+        },
+      ],
+    );
   }
 
   const run = await container.repositories.discoveryRuns.findById(id);
@@ -654,12 +685,8 @@ export async function getSemanticEvaluation(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const pagination = parseQuery(context, paginationQuerySchema);
 
@@ -668,7 +695,8 @@ export async function getSemanticEvaluation(
       data: {
         runId: id,
         semanticEvaluation: null,
-        message: "Semantic evaluation results are stored in profile embeddings. Use POST /:id/semantic-evaluate to generate.",
+        message:
+          "Semantic evaluation results are stored in profile embeddings. Use POST /:id/semantic-evaluate to generate.",
         pagination,
       },
       meta: {
@@ -707,12 +735,8 @@ export async function listDiscoveryPosts(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const result = await container.repositories.discoveredPosts.listByRun(id, pagination);
 
@@ -758,12 +782,8 @@ export async function listDiscoveryCommenters(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   // 1. Commenter profiles for this run (paginated)
   const profilesResult = await container.repositories.commenterProfiles.findByRun(id, pagination);
@@ -877,26 +897,21 @@ export async function getDiscoveryResults(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   // Check if scores exist for this run
-  const existingScores = await container.repositories.relevanceScores.listByRun(
-    id,
-    { limit: 1, offset: 0 },
-  );
+  const existingScores = await container.repositories.relevanceScores.listByRun(id, {
+    limit: 1,
+    offset: 0,
+  });
 
   if (existingScores.items.length === 0) {
     return context.json(
       {
         data: {
           runId: id,
-          message:
-            "No ranking scores found for this run. Run analysis and scoring first.",
+          message: "No ranking scores found for this run. Run analysis and scoring first.",
           items: [],
           pagination: pagination,
         },
@@ -987,15 +1002,12 @@ export async function getDiscoveryResults(
   } as never;
 
   // Use ranking service to sort, filter, paginate
-  const filter: {
-    category?: string;
-    indicators?: string[];
-    minScore?: number;
-    maxScore?: number;
-  } = {};
+  const filter: RankingFilter = {};
 
   const categoryParam = context.req.query("category");
-  if (categoryParam) filter.category = categoryParam as any;
+  if (categoryParam && isRankingRelevanceCategory(categoryParam)) {
+    filter.category = categoryParam;
+  }
 
   const minScoreParam = context.req.query("minScore");
   if (minScoreParam) filter.minScore = parseInt(minScoreParam, 10);
@@ -1003,17 +1015,13 @@ export async function getDiscoveryResults(
   const maxScoreParam = context.req.query("maxScore");
   if (maxScoreParam) filter.maxScore = parseInt(maxScoreParam, 10);
 
-  const ranked = container.ranking.rankProfiles(
-    aggregatedResult,
-    filter as never,
-    { limit: pagination.limit, offset: pagination.offset },
-  );
+  const ranked = container.ranking.rankProfiles(aggregatedResult, filter, {
+    limit: pagination.limit,
+    offset: pagination.offset,
+  });
 
   // Load associated posts for the page entries
-  const entriesWithPosts = await container.ranking.loadAssociatedPosts(
-    ranked.items as never,
-    id,
-  );
+  const entriesWithPosts = await container.ranking.loadAssociatedPosts(ranked.items as never, id);
 
   return context.json(
     {
@@ -1080,12 +1088,8 @@ export async function createExport(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const input = await parseJson(
     context,
@@ -1112,10 +1116,7 @@ export async function createExport(
   const exportRecord = await container.exportService.createExportRecord(request);
 
   // Update status to processing
-  await container.exportService.updateExportStatus(
-    exportRecord.id,
-    EXPORT_STATUS_PROCESSING,
-  );
+  await container.exportService.updateExportStatus(exportRecord.id, EXPORT_STATUS_PROCESSING);
 
   try {
     // Generate export data
@@ -1141,8 +1142,7 @@ export async function createExport(
           scope: input.scope,
           status: EXPORT_STATUS_COMPLETED,
           recordCounts: packageData.metadata.recordCounts,
-          partialExtractionWarning:
-            packageData.metadata.partialExtractionWarning,
+          partialExtractionWarning: packageData.metadata.partialExtractionWarning,
           createdAt: exportRecord.createdAt,
         },
         meta: {
@@ -1165,8 +1165,11 @@ export async function createExport(
 }
 
 /**
- * Get export record status by ID.
- * Verifies ownership through authenticated context.
+ * Get export record status for a discovery run.
+ *
+ * The route is run-scoped (`/api/v1/discovery/:id/export`), so `:id` is the
+ * discovery run id and the most recent export for that run is returned.
+ * Ownership is verified through the run's workspace.
  */
 export async function getExport(
   context: Context<AppBindings>,
@@ -1190,18 +1193,19 @@ export async function getExport(
     ]);
   }
 
-  const exportRecord = await container.exportService.getExportRecord(id);
-  if (!exportRecord) {
-    throw new NotFoundError(`Export "${id}" not found.`);
-  }
-
-  // Verify ownership through the discovery run
-  const run = await container.repositories.discoveryRuns.findById(exportRecord.discoveryRunId);
+  const run = await container.repositories.discoveryRuns.findById(id);
   if (!run) {
-    throw new NotFoundError(`Discovery run for export not found.`);
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  if (run.workspaceId !== auth.workspaceId) {
+  assertRunOwnership(auth, run);
+
+  const exportRecord = await container.exportService.getLatestExportForRun(id);
+  if (!exportRecord) {
+    throw new NotFoundError(`No export found for discovery run "${id}".`);
+  }
+
+  if (exportRecord.requestedBy && exportRecord.requestedBy !== auth.userId) {
     throw new ValidationError("Access denied: you do not own this export.", [
       { path: "id", message: "Resource belongs to another user." },
     ]);
@@ -1232,8 +1236,10 @@ export async function getExport(
 }
 
 /**
- * Download export file content.
- * Verifies ownership through authenticated context.
+ * Download export file content for a discovery run.
+ *
+ * The route is run-scoped (`/api/v1/discovery/:id/export/download`), so `:id`
+ * is the discovery run id. Ownership is verified through the run's workspace.
  */
 export async function downloadExport(
   context: Context<AppBindings>,
@@ -1257,9 +1263,22 @@ export async function downloadExport(
     ]);
   }
 
-  const exportRecord = await container.exportService.getExportRecord(id);
+  const run = await container.repositories.discoveryRuns.findById(id);
+  if (!run) {
+    throw new NotFoundError(`Discovery run "${id}" not found.`);
+  }
+
+  assertRunOwnership(auth, run);
+
+  const exportRecord = await container.exportService.getLatestExportForRun(id);
   if (!exportRecord) {
-    throw new NotFoundError(`Export "${id}" not found.`);
+    throw new NotFoundError(`No export found for discovery run "${id}".`);
+  }
+
+  if (exportRecord.requestedBy && exportRecord.requestedBy !== auth.userId) {
+    throw new ValidationError("Access denied: you do not own this export.", [
+      { path: "id", message: "Resource belongs to another user." },
+    ]);
   }
 
   if (exportRecord.exportStatus !== EXPORT_STATUS_COMPLETED) {
@@ -1271,39 +1290,21 @@ export async function downloadExport(
     ]);
   }
 
-  // Re-generate the export data to serve the file
-  const run = await container.repositories.discoveryRuns.findById(
-    exportRecord.discoveryRunId,
-  );
-  if (!run) {
-    throw new NotFoundError(
-      `Discovery run "${exportRecord.discoveryRunId}" not found.`,
-    );
-  }
-
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this export.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
-
   // We need to re-generate the data. Since we don't store the actual
   // file content, we re-generate from the stored scope config.
   // The scope config is stored in metadata.
-  const scopeConfigVar = exportRecord.metadata as
-    | { scope: ExportScopeConfig }
-    | undefined;
+  const scopeConfigVar = exportRecord.metadata as { scope: ExportScopeConfig } | undefined;
   const packageData = await container.exportService.generateExportData(
     exportRecord.discoveryRunId,
     exportRecord.exportFormat as ExportFormat,
-    scopeConfigVar?.scope ?? {
-      scope: "all",
-      includePosts: true,
-      includeRelationships: true,
-      includeAnalysis: true,
-      includeRankings: true,
-    } as ExportScopeConfig,
+    scopeConfigVar?.scope ??
+      ({
+        scope: "all",
+        includePosts: true,
+        includeRelationships: true,
+        includeAnalysis: true,
+        includeRankings: true,
+      } as ExportScopeConfig),
     auth.workspaceId,
   );
 
@@ -1318,13 +1319,15 @@ export async function downloadExport(
       `edxso-export-${exportRecord.discoveryRunId}-${new Date().toISOString().slice(0, 10)}.csv`,
     );
   } else {
-    const scopeConfigValue: ExportScopeConfig = scopeConfigVar?.scope ?? {
-      scope: "all",
-      includePosts: true,
-      includeRelationships: true,
-      includeAnalysis: true,
-      includeRankings: true,
-    } as ExportScopeConfig;
+    const scopeConfigValue: ExportScopeConfig =
+      scopeConfigVar?.scope ??
+      ({
+        scope: "all",
+        includePosts: true,
+        includeRelationships: true,
+        includeAnalysis: true,
+        includeRankings: true,
+      } as ExportScopeConfig);
     content = container.exportService.generateJson(run, packageData, scopeConfigValue);
     contentType = "application/json; charset=utf-8";
     filename = sanitizeFilename(

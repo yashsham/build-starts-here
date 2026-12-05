@@ -27,6 +27,7 @@ import { NvidiaLlmAdapter } from "./providers/nvidia-llm.adapter";
 import { createEmbeddingProvider, NoopEmbeddingProvider } from "./providers/embedding-provider";
 import { HealthService } from "./services/health.service";
 import { SourceRegistryService } from "./services/source-registry.service";
+import { LangSmithTracer } from "./services/langsmith-tracer";
 import { SystemClock } from "./utils/clock";
 import { JsonLogger } from "./utils/logger";
 
@@ -137,8 +138,14 @@ export function createContainer(
   );
 
   // Instantiate LLM providers for AI analysis
-  const groqLlm = new GroqLlmAdapter(config.ai.groq);
-  const nvidiaLlm = new NvidiaLlmAdapter(config.ai.nvidia);
+  const tracer = new LangSmithTracer({
+    endpoint: config.langsmith.endpoint,
+    apiKey: config.langsmith.apiKey,
+    projectName: config.langsmith.projectName,
+  });
+
+  const groqLlm = new GroqLlmAdapter(config.ai.groq, tracer);
+  const nvidiaLlm = new NvidiaLlmAdapter(config.ai.nvidia, tracer);
   const embeddingProvider = createEmbeddingProvider(
     config.ai.embedding.enabled,
     config.ai.embedding.providerId,
@@ -146,6 +153,7 @@ export function createContainer(
     config.ai.embedding.baseUrl,
     config.ai.embedding.dimensions,
     config.ai.embedding.apiKey,
+    tracer,
   );
 
   // Instantiate profile analysis service with LLM and embedding providers
@@ -167,22 +175,20 @@ export function createContainer(
       maxRetries: 3,
       cacheEnabled: true,
       promptVersion: "v1",
+      tracer,
     },
   );
 
   // Instantiate semantic evaluation service with embedding provider
   const semanticDocumentBuilder = new SemanticDocumentBuilder();
   const targetCategoryRegistry = new TargetCategoryRegistry();
-  const embeddingService = new EmbeddingService(
-    supabase,
-    embeddingProvider,
-    {
-      maxConcurrency: 3,
-      timeoutMs: config.requestTimeoutMs,
-      maxRetries: 3,
-      cacheEnabled: true,
-    },
-  );
+  const embeddingService = new EmbeddingService(supabase, embeddingProvider, {
+    maxConcurrency: 3,
+    timeoutMs: config.requestTimeoutMs,
+    maxRetries: 3,
+    cacheEnabled: true,
+    tracer,
+  });
   const semanticEvaluation = new HybridSemanticEvaluationService(
     supabase,
     {
@@ -193,6 +199,7 @@ export function createContainer(
     {
       maxConcurrency: 3,
       timeoutMs: config.requestTimeoutMs,
+      tracer,
     },
   );
 
@@ -209,8 +216,7 @@ export function createContainer(
     {
       version: "v1",
       name: "default-school-ecosystem-ranking",
-      description:
-        "Weighted scoring model for EDXSO school-network outreach relevance.",
+      description: "Weighted scoring model for EDXSO school-network outreach relevance.",
       weights: {
         school_ecosystem: 30,
         decision_maker_relationships: 25,
@@ -228,6 +234,7 @@ export function createContainer(
     {
       maxConcurrency: 3,
       timeoutMs: config.requestTimeoutMs,
+      tracer,
     },
   );
 
@@ -239,19 +246,15 @@ export function createContainer(
   });
 
   // Instantiate export service
-  const exportService = new ExportService(
-    supabase,
-    clock,
-    {
-      discoveryRuns: repositories.discoveryRuns,
-      commenterProfiles: repositories.commenterProfiles,
-      discoveredPosts: repositories.discoveredPosts,
-      postCommenterRelationships: repositories.postCommenterRelationships,
-      profileAnalyses: repositories.profileAnalyses,
-      relevanceScores: repositories.relevanceScores,
-      exportRecords: repositories.exportRecords,
-    },
-  );
+  const exportService = new ExportService(supabase, clock, {
+    discoveryRuns: repositories.discoveryRuns,
+    commenterProfiles: repositories.commenterProfiles,
+    discoveredPosts: repositories.discoveredPosts,
+    postCommenterRelationships: repositories.postCommenterRelationships,
+    profileAnalyses: repositories.profileAnalyses,
+    relevanceScores: repositories.relevanceScores,
+    exportRecords: repositories.exportRecords,
+  });
 
   // Instantiate post discovery service with search providers only
   const postDiscovery = new PostDiscoveryService(

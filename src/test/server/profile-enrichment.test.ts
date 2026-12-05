@@ -214,13 +214,9 @@ describe("ProfileEnrichmentService", () => {
         completeness: "complete",
         warnings: [],
       });
-      const service = new ProfileEnrichmentService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        norm,
-        [provider],
-      );
+      const service = new ProfileEnrichmentService(testConfig, createFakeGateway(), repos, norm, [
+        provider,
+      ]);
       const caps = service.getProviderCapabilities("demo-dataset");
       expect(caps.supported).toBe(true);
       expect(caps.supportedFields).toContain("currentRole");
@@ -327,10 +323,10 @@ describe("ProfileEnrichmentService", () => {
 
       expect(result.profilesEnriched).toBe(0);
       expect(result.profilesSkipped).toBe(0);
-      expect(result.perProfile[0]!!.enrichmentStatus).toBe("pending");
-      expect(result.perProfile[0]!!.completeness.missingFields).toContain("canonicalProfileUrl");
-      expect(result.perProfile[0]!!.completeness.missingFields).toContain("currentRole");
-      expect(result.perProfile[0]!!.completeness.percentage).toBeLessThan(100);
+      expect(result.perProfile[0]!.enrichmentStatus).toBe("pending");
+      expect(result.perProfile[0]!.completeness.missingFields).toContain("canonicalProfileUrl");
+      expect(result.perProfile[0]!.completeness.missingFields).toContain("currentRole");
+      expect(result.perProfile[0]!.completeness.percentage).toBeLessThan(100);
       expect(result.warnings.some((w) => w.includes("No enrichment provider"))).toBe(true);
     });
   });
@@ -370,13 +366,9 @@ describe("ProfileEnrichmentService", () => {
         warnings: [],
       });
 
-      const service = new ProfileEnrichmentService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        norm,
-        [provider],
-      );
+      const service = new ProfileEnrichmentService(testConfig, createFakeGateway(), repos, norm, [
+        provider,
+      ]);
 
       const result = await service.enrichProfilesForRun(
         "workspace-1",
@@ -428,21 +420,11 @@ describe("ProfileEnrichmentService", () => {
         warnings: [],
       });
 
-      const service = new ProfileEnrichmentService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        norm,
-        [provider],
-      );
+      const service = new ProfileEnrichmentService(testConfig, createFakeGateway(), repos, norm, [
+        provider,
+      ]);
 
-      await service.enrichProfilesForRun(
-        "workspace-1",
-        "run-1",
-        "demo-dataset",
-        "demo",
-        null,
-      );
+      await service.enrichProfilesForRun("workspace-1", "run-1", "demo-dataset", "demo", null);
 
       // Verify the persisted profile retains the existing currentRole
       const persisted = repos.persistedProfiles.find((p) => p.id === "profile-1");
@@ -467,19 +449,19 @@ describe("ProfileEnrichmentService", () => {
         pagination: { limit: 100, offset: 0, total: 1, hasMore: false, nextOffset: null },
       });
 
-      const provider = createMockEnrichmentProvider("demo-dataset", {
-        enrichedProfiles: [],
-        completeness: "complete",
-        warnings: [],
-      }, { shouldFail: true });
-
-      const service = new ProfileEnrichmentService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        norm,
-        [provider],
+      const provider = createMockEnrichmentProvider(
+        "demo-dataset",
+        {
+          enrichedProfiles: [],
+          completeness: "complete",
+          warnings: [],
+        },
+        { shouldFail: true },
       );
+
+      const service = new ProfileEnrichmentService(testConfig, createFakeGateway(), repos, norm, [
+        provider,
+      ]);
 
       const result = await service.enrichProfilesForRun(
         "workspace-1",
@@ -512,7 +494,13 @@ describe("ProfileEnrichmentService", () => {
         calculateCompleteness: (
           p: CommenterProfile,
           m: string[],
-        ) => { percentage: number; availableFields: string[]; missingFields: string[]; enrichmentStatus: string; dataFreshness: string | null };
+        ) => {
+          percentage: number;
+          availableFields: string[];
+          missingFields: string[];
+          enrichmentStatus: string;
+          dataFreshness: string | null;
+        };
       };
       const emptyProfile = makeProfile({
         displayName: null,
@@ -546,7 +534,13 @@ describe("ProfileEnrichmentService", () => {
         calculateCompleteness: (
           p: CommenterProfile,
           m: string[],
-        ) => { percentage: number; availableFields: string[]; missingFields: string[]; enrichmentStatus: string; dataFreshness: string | null };
+        ) => {
+          percentage: number;
+          availableFields: string[];
+          missingFields: string[];
+          enrichmentStatus: string;
+          dataFreshness: string | null;
+        };
       };
       const fullProfile = makeProfile({
         displayName: "Full Person",
@@ -606,13 +600,9 @@ describe("ProfileEnrichmentService", () => {
         warnings: [],
       });
 
-      const service = new ProfileEnrichmentService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        norm,
-        [provider],
-      );
+      const service = new ProfileEnrichmentService(testConfig, createFakeGateway(), repos, norm, [
+        provider,
+      ]);
 
       const result = await service.enrichProfilesForRun(
         "workspace-1",
@@ -698,9 +688,7 @@ describe("ProfileEnrichmentService", () => {
         null,
       );
 
-      expect(result.perProfile[0]!.completeness.missingFields).toContain(
-        "canonicalProfileUrl",
-      );
+      expect(result.perProfile[0]!.completeness.missingFields).toContain("canonicalProfileUrl");
       expect(result.perProfile[0]!.completeness.percentage).toBeLessThan(100);
     });
   });
@@ -751,13 +739,9 @@ describe("ProfileEnrichmentService", () => {
         warnings: [],
       });
 
-      const service = new ProfileEnrichmentService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        norm,
-        [provider],
-      );
+      const service = new ProfileEnrichmentService(testConfig, createFakeGateway(), repos, norm, [
+        provider,
+      ]);
 
       const result = await service.enrichProfilesForRun(
         "workspace-1",

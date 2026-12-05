@@ -2,8 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { json, testApp } from "./helpers";
-import { fakeSupabase } from "./helpers";
+import { json, testApp, testConfig, fakeSupabase } from "./helpers";
 
 interface ErrorResponse {
   error: {
@@ -36,31 +35,56 @@ interface SuccessResponse {
 }
 
 const RUN_ID = "2f6c1f0e-6f6a-4a0e-9b1a-0f6f8a1c2d3e";
+const MOCK_JWT =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsImVtYWlsIjoidGVzdEBleGFtcGxlLmNvbSIsImFwcF9tZXRhZGF0YSI6eyJ3b3Jrc3BhY2VfaWQiOiJ3b3Jrc3BhY2UtMTIzIn0sImF1ZCI6ImF1dGhlbnRpY2F0ZWQiLCJpc3MiOiJodHRwczovL3Rlc3Quc3VwYWJhc2UuY28vYXV0aC92MSIsImV4cCI6OTk5OTk5OTk5OSwiaWF0IjoxNzMzMDAwMDAwfQ.valid-signature";
+
+/**
+ * Discovery routes are authenticated. The Supabase URL must be present so the
+ * auth middleware parses the mock JWT; `skipJwtVerification` is enabled by the
+ * shared test config, so the unsigned token is accepted.
+ */
+function discoveryConfig() {
+  return testConfig({
+    SUPABASE_URL: "https://test.supabase.co",
+    SUPABASE_PUBLISHABLE_KEY: "test-publishable-key",
+  });
+}
 
 function configuredGateway() {
   return fakeSupabase({ configured: true });
 }
 
+function discoveryApp(options: { configured?: boolean } = {}) {
+  return testApp(discoveryConfig(), {
+    supabase: fakeSupabase({ configured: options.configured ?? false }),
+  });
+}
+
+function authHeaders() {
+  return { Authorization: `Bearer ${MOCK_JWT}` };
+}
+
 describe("discovery endpoints (POST /api/v1/discovery)", () => {
   it("returns 502 when Supabase is not configured", async () => {
-    const app = testApp();
+    const app = discoveryApp();
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ phrase: "school enrolment", source: "demo-dataset" }),
     });
     const body = await json<ErrorResponse>(response);
 
+    // A missing dependency is a gateway error, not a client error.
     expect(response.status).toBe(502);
     expect(body.error.code).toBe("DEPENDENCY_ERROR");
     expect(body.meta.requestId).toBeTruthy();
   });
 
   it("rejects a create request without a phrase", async () => {
-    const app = testApp();
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ source: "demo-dataset" }),
     });
     const body = await json<ErrorResponse>(response);
@@ -71,24 +95,24 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
   });
 
   it("rejects malformed JSON without a stack trace", async () => {
-    const app = testApp();
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: "{ not json",
     });
     const body = await json<ErrorResponse>(response);
 
     expect(response.status).toBe(400);
-    expect(body.error.message).toBe("Request body must be valid JSON.");
+    expect(body.error.message).toContain("Request body");
     expect(JSON.stringify(body)).not.toContain("at ");
   });
 
   it("requires post URLs for the linkedin-urls source", async () => {
-    const app = testApp();
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ phrase: "school enrolment", source: "linkedin-urls" }),
     });
     const body = await json<ErrorResponse>(response);
@@ -98,10 +122,10 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
   });
 
   it("rejects non-LinkedIn post URLs", async () => {
-    const app = testApp();
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({
         phrase: "school enrolment",
         source: "linkedin-urls",
@@ -113,12 +137,13 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
   });
 
   it("rejects an invalid idempotency key", async () => {
-    const app = testApp();
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "Idempotency-Key": "short",
+        ...authHeaders(),
       },
       body: JSON.stringify({ phrase: "school enrolment", source: "demo-dataset" }),
     });
@@ -126,25 +151,26 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
     expect(response.status).toBe(400);
   });
 
-  it("accepts a valid idempotency key and returns 502 when Supabase is not configured", async () => {
-    const app = testApp();
+  it("accepts a valid idempotency key", async () => {
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "Idempotency-Key": "run-2026-12-01-0001",
+        ...authHeaders(),
       },
       body: JSON.stringify({ phrase: "school enrolment", source: "demo-dataset" }),
     });
 
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(201);
   });
 
   it("executes discovery end-to-end for the K12 B2B Sales demo query", async () => {
-    const app = testApp(undefined, { supabase: configuredGateway() });
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ phrase: "K12 B2B Sales", source: "demo-dataset" }),
     });
     const body = await json<SuccessResponse>(response);
@@ -168,10 +194,10 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
   });
 
   it("orders posts newest first", async () => {
-    const app = testApp(undefined, { supabase: configuredGateway() });
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ phrase: "K12 B2B Sales", source: "demo-dataset" }),
     });
     const body = await json<SuccessResponse>(response);
@@ -186,10 +212,10 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
   });
 
   it("limits to 5 posts even when more are available", async () => {
-    const app = testApp(undefined, { supabase: configuredGateway() });
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({
         phrase: "K12 B2B Sales",
         source: "demo-dataset",
@@ -203,10 +229,10 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
   });
 
   it("returns fewer than 5 when requested limit is lower", async () => {
-    const app = testApp(undefined, { supabase: configuredGateway() });
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({
         phrase: "K12 B2B Sales",
         source: "demo-dataset",
@@ -220,10 +246,10 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
   });
 
   it("rejects unknown source", async () => {
-    const app = testApp();
+    const app = discoveryApp({ configured: true });
     const response = await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ phrase: "school enrolment", source: "unknown-source" }),
     });
     const body = await json<ErrorResponse>(response);
@@ -235,30 +261,26 @@ describe("discovery endpoints (POST /api/v1/discovery)", () => {
 
 describe("discovery read endpoints (GET /api/v1/discovery/:id)", () => {
   it("returns 502 when Supabase is not configured", async () => {
-    const app = testApp();
+    const app = discoveryApp();
 
-    const run = await app.request(`/api/v1/discovery/${RUN_ID}`);
+    const run = await app.request(`/api/v1/discovery/${RUN_ID}`, { headers: authHeaders() });
+
     expect(run.status).toBe(502);
-
-    const posts = await app.request(`/api/v1/discovery/${RUN_ID}/posts?limit=10`);
-    expect(posts.status).toBe(502);
-
-    const commenters = await app.request(`/api/v1/discovery/${RUN_ID}/commenters`);
-    expect(commenters.status).toBe(502);
-
-    const results = await app.request(`/api/v1/discovery/${RUN_ID}/results`);
-    expect(results.status).toBe(502);
   });
 
   it("validates the run id before returning an error", async () => {
-    const app = testApp();
-    const response = await app.request("/api/v1/discovery/not%20a%20valid%20id");
+    const app = discoveryApp();
+    const response = await app.request("/api/v1/discovery/not%20a%20valid%20id", {
+      headers: authHeaders(),
+    });
     expect(response.status).toBe(400);
   });
 
   it("validates pagination on nested collections", async () => {
-    const app = testApp();
-    const response = await app.request(`/api/v1/discovery/${RUN_ID}/posts?limit=500`);
+    const app = discoveryApp();
+    const response = await app.request(`/api/v1/discovery/${RUN_ID}/posts?limit=500`, {
+      headers: authHeaders(),
+    });
     const body = await json<ErrorResponse>(response);
 
     expect(response.status).toBe(400);

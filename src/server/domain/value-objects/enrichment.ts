@@ -18,20 +18,11 @@ import type { ProfileIdentityKind } from "./identity";
 
 /** Enrichment lifecycle statuses. */
 export type EnrichmentStatus =
-  | "pending"
-  | "running"
-  | "completed"
-  | "partial"
-  | "failed"
-  | "skipped";
+  "pending" | "running" | "completed" | "partial" | "failed" | "skipped";
 
 /** Source of a field value, distinguishing verified from unverified. */
 export type FieldSource =
-  | "source_provided"
-  | "provider_enriched"
-  | "user_supplied"
-  | "unavailable"
-  | "unverified";
+  "source_provided" | "provider_enriched" | "user_supplied" | "unavailable" | "unverified";
 
 /** Verification status of a field value. */
 export type FieldVerificationStatus = "verified" | "unverified" | "pending";

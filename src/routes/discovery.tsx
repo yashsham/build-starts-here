@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, RotateCcw, ShieldCheck, Sparkles, XCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ShieldCheck, Sparkles } from "lucide-react";
+
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/common/page-header";
 import { DiscoveryForm } from "@/components/discovery/discovery-form";
@@ -20,30 +20,46 @@ function DiscoveryRoutePage() {
 
   const [executing, setExecuting] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
+  const [error, setError] = useState("");
 
   async function handleStartDiscovery(input: {
     phrase: string;
     source: SourceType;
     sourceUrls: string[];
   }) {
+    setError("");
     setExecuting(true);
     setProgressPercent(15);
 
-    // Simulate progressive execution across the 6 pipeline stages
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    setProgressPercent(40);
+    try {
+      // The run executes against the live API: post discovery, commenter
+      // extraction, AI analysis and ranking happen server-side.
+      const promise = startRun(input);
+      setProgressPercent(40);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      setProgressPercent(70);
 
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    setProgressPercent(70);
+      await promise;
 
-    const run = startRun(input);
+      setProgressPercent(100);
+      setExecuting(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    setProgressPercent(100);
-    setExecuting(false);
+      // Navigate to results
+      void navigate({ to: "/results" });
+    } catch (err) {
+      setExecuting(false);
+      setProgressPercent(0);
+      setError(err instanceof Error ? err.message : "Failed to start the discovery run.");
+    }
+  }
 
-    // Navigate to results
-    void navigate({ to: "/results" });
+  function handleImportFile(name: string, contents: string) {
+    try {
+      return importFile(name, contents);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to read the dataset file.");
+      return { posts: [], commenters: [], relationships: [] };
+    }
   }
 
   return (
@@ -53,6 +69,13 @@ function DiscoveryRoutePage() {
         title="Start LinkedIn Ecosystem Discovery"
         description="Enter your target education phrase, choose a permitted ingestion channel, and run the 6-stage extraction and analysis pipeline."
       />
+
+      {error ? (
+        <div className="mb-6 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-xs text-destructive">
+          <span className="font-semibold">Could not start discovery:</span>
+          <span>{error}</span>
+        </div>
+      ) : null}
 
       <div className="grid gap-8 lg:grid-cols-3">
         {/* Left: Input Form / Execution Progress */}
@@ -85,7 +108,7 @@ function DiscoveryRoutePage() {
           ) : (
             <DiscoveryForm
               onStart={handleStartDiscovery}
-              onImportFile={importFile}
+              onImportFile={handleImportFile}
               uploadedFileName={uploadedFileName}
               uploadedData={uploadedData}
               isBusy={executing}

@@ -18,12 +18,7 @@ export type EmbeddingProviderId = "nvidia" | "none";
 
 /** Embedding lifecycle statuses. */
 export type EmbeddingStatus =
-  | "pending"
-  | "running"
-  | "completed"
-  | "partial"
-  | "failed"
-  | "skipped";
+  "pending" | "running" | "completed" | "partial" | "failed" | "skipped";
 
 /** A semantic document built from a profile for embedding. */
 export interface SemanticDocument {

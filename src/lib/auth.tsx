@@ -31,33 +31,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        setUser({
-          id: session.user.id,
-          email: session.user.email,
-          workspaceId: session.user.user_metadata.workspace_id ?? session.user.id,
-        });
-      }
-      setLoading(false);
-    });
+    // Supabase is optional: the app must still render when it is not configured.
+    // Every access below can throw the configuration error, so the whole effect is
+    // guarded and the provider degrades to "no signed-in user" instead of crashing.
+    let subscription: { unsubscribe: () => void } | null = null;
 
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        setUser({
-          id: session.user.id,
-          email: session.user.email,
-          workspaceId: session.user.user_metadata.workspace_id ?? session.user.id,
+    try {
+      // Get initial session
+      void supabase.auth
+        .getSession()
+        .then(({ data: { session } }) => {
+          if (session?.user) {
+            setUser({
+              id: session.user.id,
+              email: session.user.email ?? null,
+              workspaceId: session.user.user_metadata["workspace_id"] ?? session.user.id,
+            });
+          }
+          setLoading(false);
+        })
+        .catch((error) => {
+          console.warn("Supabase session lookup failed; continuing without auth.", error);
+          setLoading(false);
         });
-      } else {
-        setUser(null);
-      }
-      setLoading(false);
-    });
 
-    return () => subscription.unsubscribe();
+      // Listen for auth changes
+      const {
+        data: { subscription: activeSubscription },
+      } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (session?.user) {
+          setUser({
+            id: session.user.id,
+            email: session.user.email ?? null,
+            workspaceId: session.user.user_metadata["workspace_id"] ?? session.user.id,
+          });
+        } else {
+          setUser(null);
+        }
+        setLoading(false);
+      });
+      subscription = activeSubscription;
+    } catch (error) {
+      console.warn("Supabase is not configured; continuing without auth.", error);
+      setLoading(false);
+    }
+
+    return () => {
+      subscription?.unsubscribe();
+    };
   }, []);
 
   const signIn = async (email: string, password: string) => {
@@ -88,7 +109,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, signIn, signUp, signOut, resetPassword, updatePassword }}>
+    <AuthContext.Provider
+      value={{ user, loading, signIn, signUp, signOut, resetPassword, updatePassword }}
+    >
       {children}
     </AuthContext.Provider>
   );
@@ -107,7 +130,9 @@ export function useAuth(): AuthContextValue {
  * Returns the Bearer token from the current Supabase session.
  */
 export async function getAuthHeader(): Promise<string | null> {
-  const { data: { session } } = await supabase.auth.getSession();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
   if (!session?.access_token) return null;
   return `Bearer ${session.access_token}`;
 }
@@ -115,7 +140,10 @@ export async function getAuthHeader(): Promise<string | null> {
 /**
  * Fetch wrapper that automatically includes the auth header.
  */
-export async function authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
+export async function authenticatedFetch(
+  url: string,
+  options: RequestInit = {},
+): Promise<Response> {
   const authHeader = await getAuthHeader();
   const headers = new Headers(options.headers);
   if (authHeader) {

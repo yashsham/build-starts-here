@@ -15,7 +15,12 @@
  * distinguish LLM classification from embedding similarity.
  */
 
-import type { AnalysisConfidence, AnalysisEvidence, ProfileAssessment } from "../entities/profile-analysis";
+import type {
+  AnalysisConfidence,
+  AnalysisEvidence,
+  ProfileAssessment,
+} from "../entities/profile-analysis";
+import type { LangSmithTracer } from "../../services/langsmith-tracer";
 
 /** LLM provider selection states. */
 export type LlmProviderId = "groq" | "nvidia";
@@ -25,6 +30,19 @@ export type AnalysisRunStatus = "pending" | "running" | "completed" | "partial" 
 
 /** Relevance category for school-ecosystem fit. */
 export type RelevanceCategory = "high" | "medium" | "low" | "unknown";
+
+/** All valid relevance categories, in display order. */
+export const RELEVANCE_CATEGORIES: readonly RelevanceCategory[] = [
+  "high",
+  "medium",
+  "low",
+  "unknown",
+];
+
+/** Type guard for the relevance category union. */
+export function isRelevanceCategory(value: string): value is RelevanceCategory {
+  return (RELEVANCE_CATEGORIES as readonly string[]).includes(value);
+}
 
 /** Individual school-ecosystem indicator classification result. */
 export interface IndicatorClassification {
@@ -137,6 +155,22 @@ export interface LlmAnalysisRequest {
   maxTokens: number;
 }
 
+/** Context supplied to an LLM provider call. */
+export interface LlmAnalysisContext {
+  requestId: string;
+  signal?: AbortSignal;
+  parentRunId?: string | null;
+  tracer?: LangSmithTracer | null;
+}
+
+/** Context supplied to an embedding provider call. */
+export interface IEmbeddingContext {
+  requestId: string;
+  signal?: AbortSignal;
+  parentRunId?: string | null;
+  tracer?: LangSmithTracer | null;
+}
+
 /** LLM completion result with usage metadata. */
 export interface LlmAnalysisResult {
   text: string;
@@ -155,7 +189,7 @@ export interface ILlmProvider {
   readonly modelId: string;
   readonly enabled: boolean;
   readonly supportsJsonMode: boolean;
-  complete(request: LlmAnalysisRequest, context: { requestId: string; signal?: AbortSignal }): Promise<LlmAnalysisResult>;
+  complete(request: LlmAnalysisRequest, context: LlmAnalysisContext): Promise<LlmAnalysisResult>;
   verify(): Promise<{ verified: boolean; message: string }>;
 }
 
@@ -167,7 +201,7 @@ export interface IEmbeddingProvider {
   readonly enabled: boolean;
   embed(
     texts: readonly string[],
-    context: { requestId: string; signal?: AbortSignal },
+    context: IEmbeddingContext,
   ): Promise<{
     vectors: number[][];
     modelId: string;

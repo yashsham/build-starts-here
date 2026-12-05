@@ -232,6 +232,7 @@ export function toDiscoveryRun(row: DbDiscoveryRun): DiscoveryRun {
   return {
     id: row.id,
     workspaceId: row.workspace_id,
+    userId: row.user_id ?? null,
     phrase: row.search_phrase,
     sourceId: row.source_id,
     status: row.status as DiscoveryRunStatus,
@@ -387,6 +388,7 @@ export function discoveryRunToDb(run: DiscoveryRun): DbDiscoveryRunInsert {
   return {
     id: run.id,
     workspace_id: run.workspaceId,
+    user_id: run.userId ?? null,
     search_phrase: run.phrase,
     status: run.status,
     source_id: run.sourceId,

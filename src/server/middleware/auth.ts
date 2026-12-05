@@ -6,6 +6,7 @@
  */
 
 import type { Context, Next } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import type { AppBindings } from "../types/api";
 import type { SupabaseConfig } from "../config/env";
@@ -61,15 +62,7 @@ export async function verifySupabaseJwt(
   // Test mode: decode without verification (for testing only)
   if (skipVerification) {
     try {
-      const parts = token.split(".");
-      if (parts.length !== 3) {
-        throw new ValidationError("Invalid token format.");
-      }
-      const payload = JSON.parse(atob(parts[1]));
-      if (!payload.sub) {
-        throw new ValidationError("Invalid token: missing subject claim.");
-      }
-      return payload as JWTPayload & { sub: string; email?: string };
+      return decodeJwtPayload(token);
     } catch (error) {
       if (error instanceof ValidationError) throw error;
       throw new ValidationError("Invalid token format.", [
@@ -100,13 +93,46 @@ export async function verifySupabaseJwt(
 }
 
 /**
+ * Reads the workspace ID from the token claims.
+ * Supabase stores it in `app_metadata.workspace_id`; the user ID is the
+ * fallback so every authenticated request still has an isolated workspace.
+ */
+function readWorkspaceId(payload: JWTPayload & { sub: string }): string {
+  const appMetadata = payload["app_metadata"];
+  if (appMetadata && typeof appMetadata === "object") {
+    const workspaceId = (appMetadata as Record<string, unknown>)["workspace_id"];
+    if (typeof workspaceId === "string" && workspaceId.trim().length > 0) {
+      return workspaceId;
+    }
+  }
+  return payload.sub;
+}
+
+/**
  * Extract the Authorization header Bearer token.
  */
 function extractBearerToken(authHeader: string | undefined): string | null {
   if (!authHeader) return null;
   const parts = authHeader.split(" ");
-  if (parts.length !== 2 || parts[0].toLowerCase() !== "bearer") return null;
-  return parts[1];
+  if (parts.length !== 2 || parts[0]?.toLowerCase() !== "bearer") return null;
+  return parts[1] ?? null;
+}
+
+/**
+ * Decodes a JWT payload without verifying its signature.
+ * Only used when JWT verification is explicitly skipped (test mode).
+ */
+function decodeJwtPayload(token: string): JWTPayload & { sub: string; email?: string } {
+  const parts = token.split(".");
+  const encodedPayload = parts[1];
+  if (parts.length !== 3 || !encodedPayload) {
+    throw new ValidationError("Invalid token format.");
+  }
+  const payload = JSON.parse(atob(encodedPayload)) as JWTPayload & { sub?: string };
+  if (!payload.sub) {
+    throw new ValidationError("Invalid token: missing subject claim.");
+  }
+  return payload as JWTPayload & { sub: string; email?: string };
 }
 
 /**
@@ -117,9 +143,12 @@ function extractBearerToken(authHeader: string | undefined): string | null {
 /** Authentication middleware.
  * Validates Supabase JWT and attaches user context to request.
  * Public routes (health, openapi) should skip this middleware.
- * When supabaseConfig.skipJwtVerification is true, token is decoded without JWKS verification (for testing).
+ * When authConfig.skipJwtVerification is true, token is decoded without JWKS verification (for testing).
  */
-export function createAuthMiddleware(supabaseConfig: SupabaseConfig | null) {
+export function createAuthMiddleware(
+  supabaseConfig: SupabaseConfig | null,
+  authConfig?: { skipJwtVerification?: boolean },
+) {
   return async function authMiddleware(context: Context<AppBindings>, next: Next) {
     // If Supabase is not configured, allow unauthenticated access (backwards compatibility)
     if (!supabaseConfig) {
@@ -142,14 +171,13 @@ export function createAuthMiddleware(supabaseConfig: SupabaseConfig | null) {
       ]);
     }
 
+    // Determine if we should skip JWT verification
+    const skipVerification = authConfig?.skipJwtVerification;
+
     // If skipJwtVerification is set, decode the token without JWKS verification (for testing)
-    let payload;
-    if (supabaseConfig.skipJwtVerification) {
-      const parts = token.split(".");
-      if (parts.length !== 3) {
-        throw new ValidationError("Invalid token format.");
-      }
-      payload = JSON.parse(atob(parts[1]));
+    let payload: JWTPayload & { sub: string; email?: string };
+    if (skipVerification) {
+      payload = decodeJwtPayload(token);
     } else {
       const jwks = getJwks(supabaseConfig.url);
       try {
@@ -157,7 +185,7 @@ export function createAuthMiddleware(supabaseConfig: SupabaseConfig | null) {
           issuer: `${supabaseConfig.url}/auth/v1`,
           audience: "authenticated",
         });
-        payload = jwtPayload;
+        payload = jwtPayload as JWTPayload & { sub: string; email?: string };
       } catch (error) {
         if (error instanceof ValidationError) throw error;
         throw new ValidationError("Invalid or expired authentication token.", [
@@ -168,7 +196,7 @@ export function createAuthMiddleware(supabaseConfig: SupabaseConfig | null) {
 
     // Extract workspace from token claims or use user_id as workspace
     // Supabase puts user_id in sub, workspace can be in app_metadata.workspace_id
-    const workspaceId = (payload.app_metadata?.workspace_id as string) ?? payload.sub;
+    const workspaceId = readWorkspaceId(payload);
 
     const authContext: AuthContext = {
       userId: payload.sub,
@@ -187,9 +215,12 @@ export function createAuthMiddleware(supabaseConfig: SupabaseConfig | null) {
  * Optional authentication middleware.
  * Attaches auth context if valid token present, otherwise continues unauthenticated.
  * Useful for routes that work both with and without auth.
- * When supabaseConfig.skipJwtVerification is true, token is decoded without JWKS verification (for testing).
+ * When authConfig.skipJwtVerification is true, token is decoded without JWKS verification (for testing).
  */
-export function createOptionalAuthMiddleware(supabaseConfig: SupabaseConfig | null) {
+export function createOptionalAuthMiddleware(
+  supabaseConfig: SupabaseConfig | null,
+  authConfig?: { skipJwtVerification?: boolean },
+) {
   return async function optionalAuthMiddleware(context: Context<AppBindings>, next: Next) {
     if (!supabaseConfig) {
       context.set("auth", {
@@ -214,14 +245,13 @@ export function createOptionalAuthMiddleware(supabaseConfig: SupabaseConfig | nu
       return next();
     }
 
+    // Determine if we should skip JWT verification
+    const skipVerification = authConfig?.skipJwtVerification;
+
     // If skipJwtVerification is set, decode the token without JWKS verification (for testing)
-    let payload;
-    if (supabaseConfig.skipJwtVerification) {
-      const parts = token.split(".");
-      if (parts.length !== 3) {
-        throw new ValidationError("Invalid token format.");
-      }
-      payload = JSON.parse(atob(parts[1]));
+    let payload: JWTPayload & { sub: string; email?: string };
+    if (skipVerification) {
+      payload = decodeJwtPayload(token);
     } else {
       try {
         const jwks = getJwks(supabaseConfig.url);
@@ -229,7 +259,7 @@ export function createOptionalAuthMiddleware(supabaseConfig: SupabaseConfig | nu
           issuer: `${supabaseConfig.url}/auth/v1`,
           audience: "authenticated",
         });
-        payload = jwtPayload;
+        payload = jwtPayload as JWTPayload & { sub: string; email?: string };
       } catch {
         // Invalid token, treat as unauthenticated
         context.set("auth", {
@@ -242,7 +272,7 @@ export function createOptionalAuthMiddleware(supabaseConfig: SupabaseConfig | nu
       }
     }
 
-    const workspaceId = (payload.app_metadata?.workspace_id as string) ?? payload.sub;
+    const workspaceId = readWorkspaceId(payload);
 
     context.set("auth", {
       userId: payload.sub,
@@ -270,12 +300,41 @@ export function requireAuth(context: Context<AppBindings>): AuthContext {
 }
 
 /**
+ * Assert that the authenticated user owns a discovery run.
+ *
+ * Ownership is checked on both axes:
+ * - `user_id` when the run has an owner (runs created without auth keep `null`).
+ * - `workspace_id`, which isolates data per workspace.
+ *
+ * Throws a ValidationError ("Access denied") when the run belongs to someone
+ * else. Used by every controller that resolves a run by id.
+ */
+export function assertRunOwnership(
+  auth: AuthContext,
+  run: { workspaceId: string; userId?: string | null },
+  resource = "discovery run",
+): void {
+  const ownedByAnotherUser =
+    typeof run.userId === "string" && run.userId.length > 0 && run.userId !== auth.userId;
+
+  if (ownedByAnotherUser || run.workspaceId !== auth.workspaceId) {
+    throw new ValidationError(`Access denied: you do not own this ${resource}.`, [
+      { path: "id", message: "Resource belongs to another user." },
+    ]);
+  }
+}
+
+/**
  * Verify that the authenticated user owns the discovery run.
  * Uses the RLS helper function concept at the application layer.
  */
 export async function verifyRunOwnership(
   context: Context<AppBindings>,
-  container: { supabase: { restWithMeta<T>(path: string, init?: unknown): Promise<{ data: T; headers: Headers }> } },
+  container: {
+    supabase: {
+      restWithMeta<T>(path: string, init?: unknown): Promise<{ data: T; headers: Headers }>;
+    };
+  },
   runId: string,
 ): Promise<{ userId: string | null }> {
   const auth = requireAuth(context);
@@ -309,15 +368,18 @@ export async function verifyRunOwnership(
  */
 export async function verifyExportOwnership(
   context: Context<AppBindings>,
-  container: { supabase: { restWithMeta<T>(path: string, init?: unknown): Promise<{ data: T; headers: Headers }> } },
+  container: {
+    supabase: {
+      restWithMeta<T>(path: string, init?: unknown): Promise<{ data: T; headers: Headers }>;
+    };
+  },
   exportId: string,
 ): Promise<{ userId: string | null; runId: string }> {
   const auth = requireAuth(context);
 
-  const response = await container.supabase.restWithMeta<{ user_id: string | null; discovery_run_id: string }[]>(
-    `export_records?id=eq.${exportId}&select=user_id,discovery_run_id`,
-    { method: "GET" },
-  );
+  const response = await container.supabase.restWithMeta<
+    { user_id: string | null; discovery_run_id: string }[]
+  >(`export_records?id=eq.${exportId}&select=user_id,discovery_run_id`, { method: "GET" });
 
   const exportRecord = response.data[0];
   if (!exportRecord) {
@@ -348,10 +410,7 @@ export async function verifyExportOwnership(
  * Scope a query to the authenticated user's workspace.
  * Adds workspace filter to Supabase queries.
  */
-export function scopeToWorkspace(
-  context: Context<AppBindings>,
-  baseQuery: string,
-): string {
+export function scopeToWorkspace(context: Context<AppBindings>, baseQuery: string): string {
   const workspaceId = context.get("workspaceId");
   const separator = baseQuery.includes("?") ? "&" : "?";
   return `${baseQuery}${separator}workspace_id=eq.${encodeURIComponent(workspaceId)}`;
@@ -361,9 +420,11 @@ export function scopeToWorkspace(
  * Middleware to enforce that a discovery run belongs to the current user.
  * Use on routes that take :id as a discovery run parameter.
  */
-export function createRunOwnershipMiddleware(
-  container: { supabase: { restWithMeta<T>(path: string, init?: unknown): Promise<{ data: T; headers: Headers }> } },
-) {
+export function createRunOwnershipMiddleware(container: {
+  supabase: {
+    restWithMeta<T>(path: string, init?: unknown): Promise<{ data: T; headers: Headers }>;
+  };
+}) {
   return async function runOwnershipMiddleware(context: Context<AppBindings>, next: Next) {
     const runId = context.req.param("id");
     if (!runId) {
@@ -391,7 +452,7 @@ export function authErrorHandler(error: Error, context: Context<AppBindings>) {
           details: error.details,
         },
       },
-      error.status,
+      error.status as ContentfulStatusCode,
     );
   }
 
@@ -415,7 +476,7 @@ export function authErrorHandler(error: Error, context: Context<AppBindings>) {
           message: error.message,
         },
       },
-      error.status,
+      error.status as ContentfulStatusCode,
     );
   }
 

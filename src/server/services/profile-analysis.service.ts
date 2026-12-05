@@ -33,6 +33,7 @@ import type {
   AnalysisInput,
   AggregatedAnalysisResult,
   ProfileAnalysisResult,
+  RelevanceCategory,
   ILlmProvider,
   IEmbeddingProvider,
   CachedAnalysis,
@@ -45,24 +46,16 @@ import type {
   DiscoveredPostRepository,
 } from "../domain/interfaces/repositories";
 import type { SupabaseGateway } from "../domain/interfaces/services";
-import {
-  ConfigurationError,
-  DependencyError,
-  ValidationError,
-} from "../utils/errors";
+import { ConfigurationError, DependencyError, ValidationError } from "../utils/errors";
 import { withTimeout } from "../utils/retry";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { SystemClock } from "../utils/clock";
-import {
-  getPrompt,
-  getCurrentPromptVersion,
-} from "./analysis-prompts";
-import {
-  validateStructuredOutput,
-  SCHOOL_ECOSYSTEM_INDICATORS,
-} from "./analysis-schema";
+import { getPrompt, getCurrentPromptVersion } from "./analysis-prompts";
+import { validateStructuredOutput, SCHOOL_ECOSYSTEM_INDICATORS } from "./analysis-schema";
 import { buildCommenterProvenance, sourceIdToKind } from "../utils/commenter-identity";
 import { createHash } from "node:crypto";
+import { logAiOperation } from "../utils/loggers";
+import type { LangSmithTracer } from "./langsmith-tracer";
 
 const MAX_ANALYSIS_CONCURRENCY = 3;
 const PROVIDER_TIMEOUT_MS = 30000;
@@ -113,6 +106,7 @@ export class ProfileAnalysisService {
   private readonly maxRetries: number;
   private readonly cacheEnabled: boolean;
   private readonly promptVersion: string;
+  private readonly tracer: LangSmithTracer | null;
 
   // In-memory cache keyed by input hash
   private readonly analysisCache: Map<string, CachedAnalysis>;
@@ -135,6 +129,7 @@ export class ProfileAnalysisService {
       maxRetries?: number;
       cacheEnabled?: boolean;
       promptVersion?: string;
+      tracer?: LangSmithTracer | null;
     } = {},
   ) {
     this.config = config;
@@ -157,6 +152,7 @@ export class ProfileAnalysisService {
     this.maxRetries = options.maxRetries ?? 3;
     this.cacheEnabled = options.cacheEnabled ?? true;
     this.promptVersion = options.promptVersion ?? getCurrentPromptVersion();
+    this.tracer = options.tracer ?? null;
 
     this.analysisCache = new Map();
   }
@@ -217,15 +213,28 @@ export class ProfileAnalysisService {
     if (profiles.length === 0) {
       const completedAt = nowIso();
       return this.buildAggregatedResult(
-        runId, workspaceId, sourceId, "completed", startedAt, completedAt,
-        0, 0, 0, 0, 0, false, [], [], null,
+        runId,
+        workspaceId,
+        sourceId,
+        "completed",
+        startedAt,
+        completedAt,
+        0,
+        0,
+        0,
+        0,
+        0,
+        false,
+        [],
+        [],
+        null,
       );
     }
 
     // Step 2: Check existing analyses; skip completed and fresh analyses.
     const profilesNeedingAnalysis: CommenterProfile[] = [];
     let analysesSkipped = 0;
-    let cacheHits = 0;
+    const cacheHits = 0;
 
     for (const profile of profiles) {
       const existingAnalysis = await this.profileAnalysisRepository.findByRunAndCommenter(
@@ -233,7 +242,11 @@ export class ProfileAnalysisService {
         profile.id,
       );
 
-      if (existingAnalysis && existingAnalysis.status === "completed" && !isStale(existingAnalysis.completedAt)) {
+      if (
+        existingAnalysis &&
+        existingAnalysis.status === "completed" &&
+        !isStale(existingAnalysis.completedAt)
+      ) {
         analysesSkipped += 1;
         continue;
       }
@@ -254,7 +267,6 @@ export class ProfileAnalysisService {
       async (profile) =>
         this.analyseSingleProfile(profile, runId, workspaceId, sourceId, sourceKind, providerId),
     );
-
     for (const result of analysisResults) {
       if (result.error) {
         analysesFailed += 1;
@@ -269,7 +281,10 @@ export class ProfileAnalysisService {
           id: crypto.randomUUID(),
           runId,
           commenterId: result.commenterId,
-          status: result.status === "running" || result.status === "partial" ? "completed" : result.status,
+          status:
+            result.status === "running" || result.status === "partial"
+              ? "completed"
+              : result.status,
           model: result.model,
           inputHash: result.inputHash,
           assessment: result.assessment,
@@ -307,9 +322,7 @@ export class ProfileAnalysisService {
     }
 
     // Check if any provider indicated limits
-    const anyPartial = perProfile.some(
-      (r) => r.status === "partial" || r.status === "failed",
-    );
+    const anyPartial = perProfile.some((r) => r.status === "partial" || r.status === "failed");
     if (anyPartial) providerLimitReached = true;
 
     // Determine overall status
@@ -319,18 +332,33 @@ export class ProfileAnalysisService {
     const overallStatus: AnalysisRunStatus = allSkipped
       ? "completed"
       : hasAnyFailure
-      ? "partial"
-      : "completed";
+        ? "partial"
+        : "completed";
 
     return this.buildAggregatedResult(
-      runId, workspaceId, sourceId, overallStatus, startedAt, completedAt,
-      profiles.length, analysesCompleted, analysesSkipped, analysesFailed,
-      cacheHits, providerLimitReached, perProfile, warnings, null,
+      runId,
+      workspaceId,
+      sourceId,
+      overallStatus,
+      startedAt,
+      completedAt,
+      profiles.length,
+      analysesCompleted,
+      analysesSkipped,
+      analysesFailed,
+      cacheHits,
+      providerLimitReached,
+      perProfile,
+      warnings,
+      null,
     );
   }
 
   /**
    * Analyse a single commenter profile.
+   *
+   * Wraps the analysis in a LangSmith parent run (`profile_analysis`) so the
+   * provider-level runs emitted by the adapters are nested underneath it.
    */
   private async analyseSingleProfile(
     profile: CommenterProfile,
@@ -340,6 +368,61 @@ export class ProfileAnalysisService {
     sourceKind: string,
     providerId: string | null,
   ): Promise<ProfileAnalysisResult> {
+    const parentRunId = crypto.randomUUID();
+    const startedAtMs = Date.now();
+
+    const result = await this.analyseSingleProfileInternal(
+      profile,
+      runId,
+      workspaceId,
+      sourceId,
+      sourceKind,
+      providerId,
+      parentRunId,
+    );
+
+    if (this.tracer?.enabled) {
+      await this.tracer.recordRun({
+        id: parentRunId,
+        name: "profile_analysis",
+        runType: "chain",
+        inputs: {
+          runId,
+          profileId: profile.id,
+          promptVersion: this.promptVersion,
+        },
+        outputs: {
+          status: result.status,
+          relevanceCategory: result.assessment?.confidence ?? null,
+          confidence: result.assessment?.confidence ?? null,
+          provider: result.model?.provider ?? null,
+          modelId: result.model?.modelId ?? null,
+          latencyMs: result.latencyMs,
+          errorCode: result.error?.code ?? null,
+        },
+        startTime: startedAtMs,
+        endTime: Date.now(),
+        error: result.error ? new Error(result.error.message) : null,
+        tags: ["profile_analysis"],
+        metadata: { runId, profileId: profile.id },
+      });
+    }
+
+    return result;
+  }
+
+  /**
+   * Analyse a single commenter profile.
+   */
+  private async analyseSingleProfileInternal(
+    profile: CommenterProfile,
+    runId: string,
+    workspaceId: string,
+    sourceId: string,
+    sourceKind: string,
+    providerId: string | null,
+    parentRunId: string,
+  ): Promise<ProfileAnalysisResult> {
     // Check cache first
     const input = this.buildAnalysisInput(profile, runId, sourceId, sourceKind, providerId);
     const inputHash = this.computeInputHash(input);
@@ -347,6 +430,11 @@ export class ProfileAnalysisService {
     if (this.cacheEnabled) {
       const cached = this.analysisCache.get(inputHash);
       if (cached && cached.promptVersion === this.promptVersion) {
+        logAiOperation("cache", this.promptVersion, "profile_analysis", 0, 0, 0, true, undefined, {
+          cache: true,
+          cacheHit: true,
+          runId,
+        });
         return {
           commenterId: profile.id,
           status: "completed",
@@ -359,6 +447,14 @@ export class ProfileAnalysisService {
           warnings: ["Served from cache."],
         };
       }
+      if (cached) {
+        logAiOperation("cache", this.promptVersion, "profile_analysis", 0, 0, 0, false, undefined, {
+          cache: true,
+          cacheHit: false,
+          runId,
+          reason: "prompt_version_mismatch",
+        });
+      }
     }
 
     // Check for existing analysis in DB (may have been persisted by another process)
@@ -366,14 +462,19 @@ export class ProfileAnalysisService {
       runId,
       profile.id,
     );
-    if (existingDbAnalysis && existingDbAnalysis.status === "completed" && !isStale(existingDbAnalysis.completedAt)) {
+    if (
+      existingDbAnalysis &&
+      existingDbAnalysis.status === "completed" &&
+      !isStale(existingDbAnalysis.completedAt)
+    ) {
       return {
         commenterId: profile.id,
         status: "completed",
         assessment: existingDbAnalysis.assessment ?? null,
         model: existingDbAnalysis.model
           ? {
-              provider: existingDbAnalysis.model.provider as import("../domain/value-objects/ai-analysis").LlmProviderId,
+              provider: existingDbAnalysis.model
+                .provider as import("../domain/value-objects/ai-analysis").LlmProviderId,
               modelId: existingDbAnalysis.model.modelId,
               promptVersion: existingDbAnalysis.model.promptVersion,
             }
@@ -390,13 +491,20 @@ export class ProfileAnalysisService {
     const primaryProvider = this.llmProviders.get("groq");
     const fallbackProvider = this.llmProviders.get("nvidia");
 
-    let llmResult: { text: string; provider: string; modelId: string; usage: { inputTokens: number | null; outputTokens: number | null }; latencyMs: number } | null = null;
+    let llmResult: {
+      text: string;
+      provider: string;
+      modelId: string;
+      usage: { inputTokens: number | null; outputTokens: number | null };
+      latencyMs: number;
+    } | null = null;
     let lastError: Error | null = null;
     let usedProvider: string | null = null;
     let usedModelId: string | null = null;
 
     // Try primary provider
     if (primaryProvider && primaryProvider.enabled) {
+      const startTime = Date.now();
       try {
         const prompt = getPrompt(this.promptVersion);
         const result = await primaryProvider.complete(
@@ -407,7 +515,7 @@ export class ProfileAnalysisService {
             temperature: 0.1,
             maxTokens: 1000,
           },
-          { requestId: runId },
+          { requestId: runId, parentRunId, tracer: this.tracer },
         );
         llmResult = {
           text: result.text,
@@ -418,13 +526,46 @@ export class ProfileAnalysisService {
         };
         usedProvider = result.provider;
         usedModelId = result.modelId;
+
+        const latencyMs = Date.now() - startTime;
+        const inputTokens = llmResult.usage?.inputTokens ?? 0;
+        const outputTokens = llmResult.usage?.outputTokens ?? 0;
+        logAiOperation(
+          "groq",
+          usedModelId || this.config.ai.groq.model,
+          "profile_analysis",
+          latencyMs,
+          inputTokens,
+          outputTokens,
+          true,
+          undefined,
+          { runId, profileId: profile.id },
+        );
       } catch (error) {
+        const latencyMs = Date.now() - startTime;
+        logAiOperation(
+          "groq",
+          this.config.ai.groq.model,
+          "profile_analysis",
+          latencyMs,
+          0,
+          0,
+          false,
+          error instanceof Error ? error : new Error(String(error)),
+          { runId, profileId: profile.id, fallback: false },
+        );
         lastError = error instanceof Error ? error : new Error(String(error));
       }
     }
 
     // Try fallback provider if primary failed
-    if (!llmResult && fallbackProvider && fallbackProvider.enabled && fallbackProvider.id !== "groq") {
+    if (
+      !llmResult &&
+      fallbackProvider &&
+      fallbackProvider.enabled &&
+      fallbackProvider.id !== "groq"
+    ) {
+      const startTime = Date.now();
       try {
         const prompt = getPrompt(this.promptVersion);
         const result = await fallbackProvider.complete(
@@ -435,7 +576,7 @@ export class ProfileAnalysisService {
             temperature: 0.1,
             maxTokens: 1000,
           },
-          { requestId: runId },
+          { requestId: runId, parentRunId, tracer: this.tracer },
         );
         llmResult = {
           text: result.text,
@@ -446,7 +587,34 @@ export class ProfileAnalysisService {
         };
         usedProvider = result.provider;
         usedModelId = result.modelId;
+
+        const latencyMs = Date.now() - startTime;
+        const inputTokens = llmResult.usage?.inputTokens ?? 0;
+        const outputTokens = llmResult.usage?.outputTokens ?? 0;
+        logAiOperation(
+          "nvidia",
+          usedModelId || this.config.ai.nvidia.model,
+          "profile_analysis",
+          latencyMs,
+          inputTokens,
+          outputTokens,
+          true,
+          undefined,
+          { runId, profileId: profile.id, fallback: true },
+        );
       } catch (error) {
+        const latencyMs = Date.now() - startTime;
+        logAiOperation(
+          "nvidia",
+          this.config.ai.nvidia.model,
+          "profile_analysis",
+          latencyMs,
+          0,
+          0,
+          false,
+          error instanceof Error ? error : new Error(String(error)),
+          { runId, profileId: profile.id, fallback: true },
+        );
         const fallbackError = error instanceof Error ? error : new Error(String(error));
         lastError = lastError ?? fallbackError;
       }
@@ -474,9 +642,22 @@ export class ProfileAnalysisService {
 
     // Validate structured output
     let validatedOutput: ReturnType<typeof validateStructuredOutput>;
+    const validationStart = Date.now();
     try {
       validatedOutput = validateStructuredOutput(llmResult.text);
     } catch (error) {
+      const latencyMs = Date.now() - validationStart;
+      logAiOperation(
+        usedProvider || "groq",
+        usedModelId || this.config.ai.groq.model,
+        "structured_output_validation",
+        latencyMs,
+        llmResult.usage?.inputTokens ?? 0,
+        llmResult.usage?.outputTokens ?? 0,
+        false,
+        error instanceof Error ? error : new Error(String(error)),
+        { runId, profileId: profile.id },
+      );
       return {
         commenterId: profile.id,
         status: "failed",
@@ -492,17 +673,36 @@ export class ProfileAnalysisService {
         warnings: [],
       };
     }
+    const validationLatencyMs = Date.now() - validationStart;
+    logAiOperation(
+      usedProvider || "groq",
+      usedModelId || this.config.ai.groq.model,
+      "structured_output_validation",
+      validationLatencyMs,
+      llmResult.usage?.inputTokens ?? 0,
+      llmResult.usage?.outputTokens ?? 0,
+      true,
+      undefined,
+      { runId, profileId: profile.id },
+    );
 
     // Convert validated output to ProfileAssessment
     const assessment: import("../domain/entities/profile-analysis").ProfileAssessment = {
-      schoolEcosystemRelevant: validatedOutput.relevanceCategory === "high" || validatedOutput.relevanceCategory === "medium",
+      schoolEcosystemRelevant:
+        validatedOutput.relevanceCategory === "high" ||
+        validatedOutput.relevanceCategory === "medium",
       decisionAuthority: Math.round(validatedOutput.multiSchoolExperience.confidence * 100),
       schoolEcosystemRelevance: Math.round(
-        validatedOutput.indicators.filter((i) => i.detected).length /
-          validatedOutput.indicators.length *
-          100
+        (validatedOutput.indicators.filter((i) => i.detected).length /
+          validatedOutput.indicators.length) *
+          100,
       ),
-      confidence: validatedOutput.relevanceCategory === "high" ? "high" : validatedOutput.relevanceCategory === "medium" ? "medium" : "low",
+      confidence:
+        validatedOutput.relevanceCategory === "high"
+          ? "high"
+          : validatedOutput.relevanceCategory === "medium"
+            ? "medium"
+            : "low",
       indicators: validatedOutput.indicators.map((i) => i.category),
       rationale: validatedOutput.explanation,
       evidence: validatedOutput.indicators
@@ -555,7 +755,8 @@ export class ProfileAnalysisService {
       });
       if (matchedIndicator) {
         schoolEcosystemEvidence.push({
-          indicator: matchedIndicator as import("../domain/value-objects/ai-analysis").SchoolEcosystemIndicator,
+          indicator:
+            matchedIndicator as import("../domain/value-objects/ai-analysis").SchoolEcosystemIndicator,
           evidenceSnippet: value,
           sourceUrl: profile.canonicalProfileUrl ?? null,
           sourceReference: `profile:${profile.id}:field:${field}`,
@@ -570,12 +771,19 @@ export class ProfileAnalysisService {
     if (!profile.organization) missingFields.push("organization");
     if (!profile.location) missingFields.push("location");
 
-    const totalWeight = { displayName: 20, canonicalProfileUrl: 20, currentRole: 20, organization: 20, location: 20 };
+    const totalWeight = {
+      displayName: 20,
+      canonicalProfileUrl: 20,
+      currentRole: 20,
+      organization: 20,
+      location: 20,
+    };
     const availableWeight = Object.entries(totalWeight).reduce((sum, [field, weight]) => {
       return sum + (missingFields.includes(field) ? 0 : weight);
     }, 0);
     const totalWeightSum = Object.values(totalWeight).reduce((sum, w) => sum + w, 0);
-    const percentage = totalWeightSum > 0 ? Math.round((availableWeight / totalWeightSum) * 100) : 0;
+    const percentage =
+      totalWeightSum > 0 ? Math.round((availableWeight / totalWeightSum) * 100) : 0;
 
     return {
       commenterId: profile.id,

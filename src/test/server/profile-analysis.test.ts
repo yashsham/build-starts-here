@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test doubles use dynamic repository payloads */
 // @vitest-environment node
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { ProfileAnalysisService } from "../../server/services/profile-analysis.service";
@@ -281,13 +282,7 @@ describe("ProfileAnalysisService", () => {
 
     it("returns null embedding provider when not configured", () => {
       const repos = createFakeRepositories();
-      const service = new ProfileAnalysisService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        [],
-        null,
-      );
+      const service = new ProfileAnalysisService(testConfig, createFakeGateway(), repos, [], null);
       expect(service.getEmbeddingProvider()).toBeNull();
     });
   });
@@ -299,13 +294,7 @@ describe("ProfileAnalysisService", () => {
         items: [],
         pagination: { limit: 100, offset: 0, total: 0, hasMore: false, nextOffset: null },
       });
-      const service = new ProfileAnalysisService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        [],
-        null,
-      );
+      const service = new ProfileAnalysisService(testConfig, createFakeGateway(), repos, [], null);
 
       const result = await service.analyseProfilesForRun(
         "workspace-1",
@@ -468,13 +457,7 @@ describe("ProfileAnalysisService", () => {
         pagination: { limit: 100, offset: 0, total: 1, hasMore: false, nextOffset: null },
       });
 
-      const service = new ProfileAnalysisService(
-        testConfig,
-        createFakeGateway(),
-        repos,
-        [],
-        null,
-      );
+      const service = new ProfileAnalysisService(testConfig, createFakeGateway(), repos, [], null);
 
       const result = await service.analyseProfilesForRun(
         "workspace-1",

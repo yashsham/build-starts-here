@@ -67,6 +67,7 @@ import {
 import { SystemClock } from "../utils/clock";
 import { NormalisationService } from "./normalisation.service";
 import { resolveProfileIdentity } from "../domain/value-objects/identity";
+import { logDiscoveryStage } from "../utils/loggers";
 
 const MAX_COMMENTER_PAGES = 50;
 const MAX_COMMENTER_CONCURRENCY = 3;
@@ -166,6 +167,12 @@ export class CommenterExtractionService {
     providerId: string | null,
   ): Promise<AggregatedCommenterExtractionResult> {
     const startedAt = nowIso();
+
+    // Log discovery stage start
+    logDiscoveryStage(runId, "commenter_extraction", "started", 0, undefined, {
+      sourceId,
+      workspaceId,
+    });
 
     // Load the run to preserve its phrase and other fields when saving counts.
     const existingRun = await this.discoveryRunRepository.findById(runId);
@@ -533,6 +540,15 @@ export class CommenterExtractionService {
       warnings,
       null,
     );
+    const durationMs = new Date(completedAt).getTime() - new Date(startedAt).getTime();
+    logDiscoveryStage(runId, "commenter_extraction", "completed", durationMs, null, {
+      sourceId,
+      workspaceId,
+      postsDiscovered: posts.length,
+      commentersExtracted: uniqueCommenters.length,
+      uniqueProfiles: uniqueCommenters.length,
+      partialExtractions: 0,
+    });
   }
 
   /**

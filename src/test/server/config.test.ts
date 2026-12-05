@@ -92,8 +92,8 @@ describe("configuration validation", () => {
 
     expect(config.ai.groq.enabled).toBe(true);
     expect(config.ai.nvidia.enabled).toBe(true);
-    expect(config.ai.groq.model).toBe("llama-3.3-70b-versatile");
-    expect(config.ai.nvidia.model).toBe("meta/llama-3.1-70b-instruct");
+    expect(config.ai.groq.model).toBe("openai/gpt-oss-20b");
+    expect(config.ai.nvidia.model).toBe("nvidia/nemotron-3.5-bolt-e4b");
   });
 
   it("rejects incomplete licensed-provider mode", () => {

@@ -5,6 +5,8 @@
 export interface AppBindings {
   Variables: {
     requestId: string;
+    traceId: string;
+    discoveryRunId: string | undefined;
     auth: AuthContext;
     workspaceId: string;
   };

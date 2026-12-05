@@ -50,11 +50,7 @@ import type {
 } from "../domain/interfaces/repositories";
 import type { SupabaseGateway } from "../domain/interfaces/services";
 import type { NormalisedUrl } from "../domain/value-objects/acquisition";
-import {
-  ConfigurationError,
-  DependencyError,
-  ValidationError,
-} from "../utils/errors";
+import { ConfigurationError, DependencyError, ValidationError } from "../utils/errors";
 import { withTimeout } from "../utils/retry";
 import { mapWithConcurrency } from "../utils/concurrency";
 import { SystemClock } from "../utils/clock";
@@ -101,11 +97,7 @@ const SCHOOL_ECOSYSTEM_KEYWORDS: Record<string, string[]> = {
   school_director: ["school director", "director of schools"],
   school_owner: ["school owner", "owner of school", "founder of school"],
   trustee: ["trustee", "board of trustees", "school board"],
-  education_entrepreneur: [
-    "education entrepreneur",
-    "edtech founder",
-    "education startup",
-  ],
+  education_entrepreneur: ["education entrepreneur", "edtech founder", "education startup"],
   school_network_professional: [
     "school network",
     "multi-academy trust",
@@ -294,8 +286,7 @@ export class ProfileEnrichmentService {
       const missing = this.identifyMissingFields(p);
       const completeness = this.calculateCompleteness(p, missing);
       const isStaleProfile = isStale(p.lastSeenAt);
-      const needsEnrichment =
-        missing.length > 0 || isStaleProfile;
+      const needsEnrichment = missing.length > 0 || isStaleProfile;
       return {
         profile: p,
         missingFields: missing,
@@ -304,9 +295,7 @@ export class ProfileEnrichmentService {
       };
     });
 
-    const profilesNeedingEnrichment = profileAssessments.filter(
-      (a) => a.needsEnrichment,
-    );
+    const profilesNeedingEnrichment = profileAssessments.filter((a) => a.needsEnrichment);
     const profilesSkipped = profileAssessments.length - profilesNeedingEnrichment.length;
 
     // Step 4: Query authorised enrichment provider if configured.
@@ -417,8 +406,8 @@ export class ProfileEnrichmentService {
     const overallStatus: EnrichmentStatus = allSkipped
       ? "skipped"
       : hasAnyFailure
-      ? "partial"
-      : "completed";
+        ? "partial"
+        : "completed";
 
     const completenessAverage =
       persistedProfiles.length > 0
@@ -485,8 +474,7 @@ export class ProfileEnrichmentService {
     let output: EnrichmentProviderOutput;
     try {
       output = await withTimeout(
-        (signal) =>
-          provider.enrich(input, { requestId: runId, signal }),
+        (signal) => provider.enrich(input, { requestId: runId, signal }),
         PROVIDER_TIMEOUT_MS,
         `Profile enrichment timed out for source "${sourceId}"`,
       );
@@ -515,9 +503,7 @@ export class ProfileEnrichmentService {
     const providerLimitReached =
       output.completeness === "partial" || output.completeness === "unknown";
 
-    const enrichedById = new Map(
-      output.enrichedProfiles.map((e) => [e.commenterId, e]),
-    );
+    const enrichedById = new Map(output.enrichedProfiles.map((e) => [e.commenterId, e]));
 
     return {
       results: assessments.map((a) => {
@@ -604,10 +590,7 @@ export class ProfileEnrichmentService {
     missingFields: string[],
   ): ProfileCompleteness {
     const availableFields = REQUIRED_FIELDS.filter((f) => !missingFields.includes(f));
-    const totalWeight = Object.values(COMPLETENESS_WEIGHTS).reduce(
-      (sum, w) => sum + w,
-      0,
-    );
+    const totalWeight = Object.values(COMPLETENESS_WEIGHTS).reduce((sum, w) => sum + w, 0);
     const availableWeight = availableFields.reduce(
       (sum, f) => sum + (COMPLETENESS_WEIGHTS[f] ?? 0),
       0,
@@ -671,15 +654,12 @@ export class ProfileEnrichmentService {
       displayName: base.displayName ?? (validated["displayName"] as string | null) ?? null,
       headline: base.headline ?? (validated["headline"] as string | null) ?? null,
       currentRole: base.currentRole ?? (validated["currentRole"] as string | null) ?? null,
-      organization:
-        base.organization ?? (validated["organization"] as string | null) ?? null,
+      organization: base.organization ?? (validated["organization"] as string | null) ?? null,
       location: base.location ?? (validated["location"] as string | null) ?? null,
       providerProfileId:
         base.providerProfileId ?? (validated["providerProfileId"] as string | null) ?? null,
       canonicalProfileUrl:
-        base.canonicalProfileUrl ??
-        (validated["canonicalProfileUrl"] as string | null) ??
-        null,
+        base.canonicalProfileUrl ?? (validated["canonicalProfileUrl"] as string | null) ?? null,
       lastSeenAt: nowIso(),
     };
   }
@@ -725,9 +705,8 @@ export class ProfileEnrichmentService {
       }
     }
 
-    const schoolEcosystemEvidence: SchoolEcosystemEvidence[] = this.collectSchoolEcosystemEvidence(
-      base,
-    );
+    const schoolEcosystemEvidence: SchoolEcosystemEvidence[] =
+      this.collectSchoolEcosystemEvidence(base);
 
     return {
       id: base.id,
@@ -745,7 +724,7 @@ export class ProfileEnrichmentService {
       completeness,
       enrichmentStatus: result.enrichmentStatus,
       lastEnrichedAt:
-        result.enrichmentStatus === "completed" ? nowIso() : base.lastSeenAt ?? null,
+        result.enrichmentStatus === "completed" ? nowIso() : (base.lastSeenAt ?? null),
       fieldProvenance,
       schoolEcosystemEvidence,
       provenance: base.provenance,
@@ -758,9 +737,7 @@ export class ProfileEnrichmentService {
    * Collect school-ecosystem evidence snippets from available profile fields.
    * Evidence is collected but never automatically classified.
    */
-  private collectSchoolEcosystemEvidence(
-    profile: CommenterProfile,
-  ): SchoolEcosystemEvidence[] {
+  private collectSchoolEcosystemEvidence(profile: CommenterProfile): SchoolEcosystemEvidence[] {
     const evidence: SchoolEcosystemEvidence[] = [];
 
     const textFields = [

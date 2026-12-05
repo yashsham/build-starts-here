@@ -1,11 +1,8 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test doubles use dynamic repository payloads */
 // @vitest-environment node
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import {
-  NormalisationService,
-} from "../../server/services/normalisation.service";
-import {
-  ExportService,
-} from "../../server/services/export-service";
+import { NormalisationService } from "../../server/services/normalisation.service";
+import { ExportService } from "../../server/services/export-service";
 import type { AppConfig } from "../../server/config/env";
 import type {
   DiscoveryRunRepository,
@@ -95,7 +92,7 @@ function makePost(overrides: Partial<DiscoveredPost> = {}): DiscoveredPost {
     authorName: "Test Author",
     authorProfileUrl: null,
     publishedAt: "2026-11-24T14:30:00Z",
-    contentSnippet: "Test snippet",
+    snippet: "Test snippet",
     matchedPhrase: "K12 B2B Sales",
     extractionStatus: "complete",
     provenance: {
@@ -111,12 +108,13 @@ function makePost(overrides: Partial<DiscoveredPost> = {}): DiscoveredPost {
   };
 }
 
-function makeRelationship(overrides: Partial<PostCommenterRelationship> = {}): PostCommenterRelationship {
+function makeRelationship(
+  overrides: Partial<PostCommenterRelationship> = {},
+): PostCommenterRelationship {
   return {
     postId: "post-1",
     commenterId: "profile-1",
     runId: "run-1",
-    sourceId: "demo-dataset",
     commentCount: 1,
     firstCommentAt: "2026-11-24T14:30:00Z",
     lastCommentAt: "2026-11-24T14:30:00Z",
@@ -154,9 +152,7 @@ function makeAnalysis(overrides: Partial<ProfileAnalysis> = {}): ProfileAnalysis
       confidence: "high",
       indicators: ["education_consultant"],
       rationale: "Education consultant",
-      evidence: [
-        { field: "education_consultant", quote: "Education consultant", sourceUrl: null },
-      ],
+      evidence: [{ field: "education_consultant", quote: "Education consultant", sourceUrl: null }],
     },
     error: null,
     createdAt: "2026-12-01T00:00:00.000Z",
@@ -221,8 +217,12 @@ function createFakeRepositories(): {
   const exportRecords: ExportRecord[] = [];
   return {
     discoveryRuns: {
-      async create() { throw new Error("not used"); },
-      async save() { throw new Error("not used"); },
+      async create() {
+        throw new Error("not used");
+      },
+      async save() {
+        throw new Error("not used");
+      },
       async findById(id: string) {
         return makeRun({ id }) as DiscoveryRun;
       },
@@ -234,9 +234,15 @@ function createFakeRepositories(): {
       },
     },
     commenterProfiles: {
-      async upsert() { throw new Error("not used"); },
-      async upsertMany() { return []; },
-      async findById() { return null; },
+      async upsert() {
+        throw new Error("not used");
+      },
+      async upsertMany() {
+        return [];
+      },
+      async findById() {
+        return null;
+      },
       async findByRun() {
         return {
           items: [],
@@ -245,17 +251,23 @@ function createFakeRepositories(): {
       },
     },
     discoveredPosts: {
-      async upsertMany() { return []; },
+      async upsertMany() {
+        return [];
+      },
       async listByRun() {
         return {
           items: [],
           pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
         };
       },
-      async countByRun() { return 0; },
+      async countByRun() {
+        return 0;
+      },
     },
     postCommenterRelationships: {
-      async createManyIfAbsent() { return { inserted: 0, skipped: 0 }; },
+      async createManyIfAbsent() {
+        return { inserted: 0, skipped: 0 };
+      },
       async listByRun() {
         return {
           items: [],
@@ -276,7 +288,9 @@ function createFakeRepositories(): {
       },
     },
     profileAnalyses: {
-      async save() { throw new Error("not used"); },
+      async save() {
+        throw new Error("not used");
+      },
       async listByRun() {
         return {
           items: [],
@@ -288,7 +302,9 @@ function createFakeRepositories(): {
       },
     },
     relevanceScores: {
-      async save() { throw new Error("not used"); },
+      async save() {
+        throw new Error("not used");
+      },
       async listByRun() {
         return {
           items: [],
@@ -340,11 +356,7 @@ describe("ExportService", () => {
   describe("validateExportRequest", () => {
     it("validates a valid export request", () => {
       const repos = createFakeRepositories();
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       const request = service.validateExportRequest(
         "run-1",
@@ -366,17 +378,19 @@ describe("ExportService", () => {
 
     it("rejects invalid format", () => {
       const repos = createFakeRepositories();
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       expect(() => {
         service.validateExportRequest(
           "run-1",
           "xml" as ExportFormat,
-          { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true },
+          {
+            scope: "all",
+            includePosts: true,
+            includeRelationships: true,
+            includeAnalysis: true,
+            includeRankings: true,
+          },
           null,
         );
       }).toThrow();
@@ -386,11 +400,7 @@ describe("ExportService", () => {
   describe("generateExportData", () => {
     it("generates export data for a run with no profiles", async () => {
       const repos = createFakeRepositories();
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       const result = await service.generateExportData(
         "run-1",
@@ -443,11 +453,7 @@ describe("ExportService", () => {
         pagination: { limit: 100, offset: 0, total: 1, hasMore: false, nextOffset: null },
       });
 
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       const result = await service.generateExportData(
         "run-1",
@@ -475,11 +481,7 @@ describe("ExportService", () => {
   describe("generateCsv", () => {
     it("generates CSV with all sections", () => {
       const repos = createFakeRepositories();
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       const packageData: ExportPackage = {
         exportId: "export-1",
@@ -607,11 +609,7 @@ describe("ExportService", () => {
   describe("generateJson", () => {
     it("generates JSON export", () => {
       const repos = createFakeRepositories();
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       const packageData: ExportPackage = {
         exportId: "export-1",
@@ -663,11 +661,7 @@ describe("ExportService", () => {
   describe("edge cases", () => {
     it("handles empty export gracefully", async () => {
       const repos = createFakeRepositories();
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       const result = await service.generateExportData(
         "run-1",
@@ -698,11 +692,7 @@ describe("ExportService", () => {
         pagination: { limit: 100, offset: 0, total: 2, hasMore: false, nextOffset: null },
       });
 
-      const service = new ExportService(
-        createFakeGateway(),
-        new SystemClock(),
-        repos,
-      );
+      const service = new ExportService(createFakeGateway(), new SystemClock(), repos);
 
       const result = await service.generateExportData(
         "run-1",

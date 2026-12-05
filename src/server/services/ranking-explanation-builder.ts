@@ -31,9 +31,7 @@ export class RankingExplanationBuilder {
   /**
    * Build an explanation for a single profile's ranking result.
    */
-  buildExplanation(
-    result: ProfileRankingResult,
-  ): RankingExplanation {
+  buildExplanation(result: ProfileRankingResult): RankingExplanation {
     const positiveEvidence: string[] = [];
     const missingEvidence: string[] = [];
     const conflictingEvidence: string[] = [];
@@ -51,9 +49,7 @@ export class RankingExplanationBuilder {
     // Collect missing evidence from evidence strength assessments
     for (const strength of result.evidenceStrength) {
       if (strength.strength === "none" || strength.strength === "weak") {
-        missingEvidence.push(
-          `${strength.dimension}: ${strength.rationale}`,
-        );
+        missingEvidence.push(`${strength.dimension}: ${strength.rationale}`);
       }
     }
 
@@ -65,7 +61,8 @@ export class RankingExplanationBuilder {
     const summary = this.buildSummary(result);
 
     // Build methodology string
-    const methodology = `Score computed using weighted dimensions: ` +
+    const methodology =
+      `Score computed using weighted dimensions: ` +
       result.dimensionScores
         .map((d) => `${d.dimension}: ${d.score} (weight ${d.weight}%)`)
         .join(", ") +
@@ -94,29 +91,37 @@ export class RankingExplanationBuilder {
     switch (relevanceCategory) {
       case "high":
         if (topDimensions.length > 0) {
-          return `Strong potential relevance: ${topDimensions
-            .map((d) => d.dimension.replace(/_/g, " "))
-            .join(" and ")} evidence supports school-ecosystem fit. ` +
-            `Confidence: ${confidence}.`;
+          return (
+            `Strong potential relevance: ${topDimensions
+              .map((d) => d.dimension.replace(/_/g, " "))
+              .join(" and ")} evidence supports school-ecosystem fit. ` +
+            `Confidence: ${confidence}.`
+          );
         }
         return "High relevance score with strong supporting evidence across dimensions.";
 
       case "medium":
         if (topDimensions.length > 0) {
-          return `Moderate relevance: ${topDimensions
-            .map((d) => d.dimension.replace(/_/g, " "))
-            .join(" and ")} show some school-ecosystem alignment. ` +
-            `Decision-maker involvement requires further verification. Confidence: ${confidence}.`;
+          return (
+            `Moderate relevance: ${topDimensions
+              .map((d) => d.dimension.replace(/_/g, " "))
+              .join(" and ")} show some school-ecosystem alignment. ` +
+            `Decision-maker involvement requires further verification. Confidence: ${confidence}.`
+          );
         }
         return "Moderate relevance with some supporting evidence.";
 
       case "low":
-        return `Low relevance: limited school-ecosystem evidence detected. ` +
-          `Confidence: ${confidence}.`;
+        return (
+          `Low relevance: limited school-ecosystem evidence detected. ` +
+          `Confidence: ${confidence}.`
+        );
 
       case "insufficient_evidence":
-        return `Insufficient evidence to determine relevance. ` +
-          `Profile data is incomplete or lacks school-ecosystem indicators. Confidence: ${confidence}.`;
+        return (
+          `Insufficient evidence to determine relevance. ` +
+          `Profile data is incomplete or lacks school-ecosystem indicators. Confidence: ${confidence}.`
+        );
 
       default:
         return "Relevance could not be determined.";

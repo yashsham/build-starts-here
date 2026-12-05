@@ -115,10 +115,13 @@ describe("CosineSimilarity", () => {
   });
 
   it("batch similarity returns correct length", () => {
-    const results = cosineSimilarityBatch([1, 0, 0], [
-      { id: "a", vector: [1, 0, 0] },
-      { id: "b", vector: [0, 1, 0] },
-    ]);
+    const results = cosineSimilarityBatch(
+      [1, 0, 0],
+      [
+        { id: "a", vector: [1, 0, 0] },
+        { id: "b", vector: [0, 1, 0] },
+      ],
+    );
     expect(results).toHaveLength(2);
     expect(results[0]!.similarity).toBeCloseTo(1.0, 6);
     expect(results[1]!.similarity).toBeCloseTo(0.0, 6);
@@ -168,16 +171,12 @@ describe("SemanticDocumentBuilder", () => {
       headline: "K12 Strategy Advisor",
     });
 
-    const doc = builder.buildDocument(
-      profile,
-      "none",
-      "none",
-      0,
-      [],
-    );
+    const doc = builder.buildDocument(profile, "none", "none", 0, []);
 
     expect(doc.commenterId).toBe("profile-1");
-    expect(doc.content).toContain("professional_summary: Education Consultant at School Advisory Ltd");
+    expect(doc.content).toContain(
+      "professional_summary: Education Consultant at School Advisory Ltd",
+    );
     expect(doc.content).toContain("current_role: Education Consultant");
     expect(doc.content).toContain("organisation: School Advisory Ltd");
     expect(doc.content).toContain("location: London, UK");
@@ -215,20 +214,14 @@ describe("SemanticDocumentBuilder - school ecosystem evidence", () => {
       currentRole: "Consultant",
     });
 
-    const doc = builder.buildDocument(
-      profile,
-      "none",
-      "none",
-      0,
-      [
-        {
-          indicator: "education_consultant",
-          evidenceSnippet: "Former principal turned education consultant",
-          sourceUrl: "https://www.linkedin.com/in/test-person",
-          sourceReference: "profile:profile-1:field:currentRole",
-        },
-      ],
-    );
+    const doc = builder.buildDocument(profile, "none", "none", 0, [
+      {
+        indicator: "education_consultant",
+        evidenceSnippet: "Former principal turned education consultant",
+        sourceUrl: "https://www.linkedin.com/in/test-person",
+        sourceReference: "profile:profile-1:field:currentRole",
+      },
+    ]);
 
     expect(doc.content).toContain("school_ecosystem_education_consultant");
     expect(doc.content).toContain("Former principal turned education consultant");
@@ -328,7 +321,13 @@ describe("EmbeddingService", () => {
         commenterId: "p1",
         content: "test content",
         fields: [],
-        metadata: { modelId: "none", dimensions: 384, provider: "none", version: "v1", createdAt: "2026-12-01T00:00:00.000Z" },
+        metadata: {
+          modelId: "none",
+          dimensions: 384,
+          provider: "none",
+          version: "v1",
+          createdAt: "2026-12-01T00:00:00.000Z",
+        },
         inputHash: "hash-1",
       },
     ];
@@ -368,10 +367,17 @@ describe("HybridSemanticEvaluationService", () => {
             completedAt: null,
           };
         },
-        async create() { throw new Error("not used"); },
-        async save() { throw new Error("not used"); },
+        async create() {
+          throw new Error("not used");
+        },
+        async save() {
+          throw new Error("not used");
+        },
         async listByWorkspace() {
-          return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } };
+          return {
+            items: [],
+            pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+          };
         },
       },
       commenterProfiles: {
@@ -381,16 +387,29 @@ describe("HybridSemanticEvaluationService", () => {
             pagination: { limit: 100, offset: 0, total: 0, hasMore: false, nextOffset: null },
           };
         },
-        async upsert() { throw new Error("not used"); },
-        async upsertMany() { throw new Error("not used"); },
-        async findById() { return null; },
+        async upsert() {
+          throw new Error("not used");
+        },
+        async upsertMany() {
+          throw new Error("not used");
+        },
+        async findById() {
+          return null;
+        },
       },
       profileAnalyses: {
-        async save() { throw new Error("not used"); },
-        async listByRun() {
-          return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } };
+        async save() {
+          throw new Error("not used");
         },
-        async findByRunAndCommenter() { return null; },
+        async listByRun() {
+          return {
+            items: [],
+            pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+          };
+        },
+        async findByRunAndCommenter() {
+          return null;
+        },
       },
     });
 
@@ -441,10 +460,17 @@ describe("HybridSemanticEvaluationService", () => {
             completedAt: null,
           };
         },
-        async create() { throw new Error("not used"); },
-        async save() { throw new Error("not used"); },
+        async create() {
+          throw new Error("not used");
+        },
+        async save() {
+          throw new Error("not used");
+        },
         async listByWorkspace() {
-          return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } };
+          return {
+            items: [],
+            pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+          };
         },
       },
       commenterProfiles: {
@@ -454,14 +480,25 @@ describe("HybridSemanticEvaluationService", () => {
             pagination: { limit: 100, offset: 0, total: 1, hasMore: false, nextOffset: null },
           };
         },
-        async upsert() { throw new Error("not used"); },
-        async upsertMany() { throw new Error("not used"); },
-        async findById() { return null; },
+        async upsert() {
+          throw new Error("not used");
+        },
+        async upsertMany() {
+          throw new Error("not used");
+        },
+        async findById() {
+          return null;
+        },
       },
       profileAnalyses: {
-        async save() { throw new Error("not used"); },
+        async save() {
+          throw new Error("not used");
+        },
         async listByRun() {
-          return { items: [], pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null } };
+          return {
+            items: [],
+            pagination: { limit: 0, offset: 0, total: 0, hasMore: false, nextOffset: null },
+          };
         },
         async findByRunAndCommenter() {
           return {
@@ -478,7 +515,9 @@ describe("HybridSemanticEvaluationService", () => {
               confidence: "high",
               indicators: ["education_consultant"],
               rationale: "Strong school ecosystem alignment.",
-              evidence: [{ field: "education_consultant", quote: "Education Consultant", sourceUrl: null }],
+              evidence: [
+                { field: "education_consultant", quote: "Education Consultant", sourceUrl: null },
+              ],
             },
             error: null,
             createdAt: "2026-12-01T00:00:00.000Z",
@@ -537,8 +576,8 @@ describe("NvidiaEmbeddingAdapter", () => {
 
   it("has correct default model and dimensions", () => {
     const adapter = new NvidiaEmbeddingAdapter(null);
-    expect(adapter.modelId).toBe("nvidia/embed-qa-4");
-    expect(adapter.dimensions).toBe(1024);
+    expect(adapter.modelId).toBe("nvidia/nemotron-3.5-embed-1b");
+    expect(adapter.dimensions).toBe(2048);
   });
 });
 

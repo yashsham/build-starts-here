@@ -32,14 +32,24 @@ export function EmailVerificationPage() {
 
       // Give Supabase a moment to process the tokens
       setTimeout(() => {
-        supabase.auth.getSession().then(({ data: { session } }) => {
-          if (session) {
-            setVerified(true);
-          } else {
-            setError("Email verification failed. Please try signing in.");
-          }
-          setVerifying(false);
-        });
+        supabase.auth
+          .getSession()
+          .then(({ data: { session } }) => {
+            if (session) {
+              setVerified(true);
+            } else {
+              setError("Email verification failed. Please try signing in.");
+            }
+            setVerifying(false);
+          })
+          .catch((err) => {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Email verification is unavailable because Supabase is not configured.",
+            );
+            setVerifying(false);
+          });
       }, 1000);
     }
   }, []);
@@ -88,9 +98,7 @@ export function EmailVerificationPage() {
           <Mail className="size-8 text-blue-600" />
         </div>
         <CardTitle className="text-2xl font-display">Check your email</CardTitle>
-        <CardDescription>
-          We've sent a verification link to your email address
-        </CardDescription>
+        <CardDescription>We've sent a verification link to your email address</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="text-center text-muted-foreground">

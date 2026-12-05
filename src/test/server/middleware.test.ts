@@ -4,7 +4,40 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFields, Logger } from "@/server/domain/interfaces/services";
 
-import { testApp } from "./helpers";
+import { testApp, testConfig } from "./helpers";
+
+/** Unsigned mock JWT — the shared test config skips signature verification. */
+const MOCK_JWT = [
+  btoa(JSON.stringify({ alg: "HS256", typ: "JWT" })),
+  btoa(
+    JSON.stringify({
+      sub: "user-123",
+      email: "test@example.com",
+      app_metadata: { workspace_id: "workspace-123" },
+      aud: "authenticated",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    }),
+  ),
+  "signature",
+].join(".");
+
+function authHeaders() {
+  return { Authorization: `Bearer ${MOCK_JWT}` };
+}
+
+/**
+ * App whose Supabase URL is configured (so auth succeeds) but whose gateway is
+ * not, which is what produces a dependency failure.
+ */
+function dependencyFailureApp(logger: Logger) {
+  return testApp(
+    testConfig({
+      SUPABASE_URL: "https://test.supabase.co",
+      SUPABASE_PUBLISHABLE_KEY: "test-publishable-key",
+    }),
+    { logger },
+  );
+}
 
 function capturingLogger() {
   const entries: { level: string; event: string; fields: LogFields }[] = [];
@@ -47,11 +80,11 @@ describe("request logging", () => {
 
   it("logs one error line for a dependency failure and no stack", async () => {
     const { logger, entries } = capturingLogger();
-    const app = testApp(undefined, { logger });
+    const app = dependencyFailureApp(logger);
 
     await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ phrase: "school enrolment", source: "demo-dataset" }),
     });
 
@@ -65,11 +98,11 @@ describe("request logging", () => {
 
   it("logs one warn line for a validation error", async () => {
     const { logger, entries } = capturingLogger();
-    const app = testApp(undefined, { logger });
+    const app = dependencyFailureApp(logger);
 
     await app.request("/api/v1/discovery", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...authHeaders() },
       body: JSON.stringify({ source: "demo-dataset" }),
     });
 

@@ -1,3 +1,5 @@
+import type { LangSmithTracer } from "../../services/langsmith-tracer";
+
 export type ProviderCapabilityState = "supported" | "unsupported" | "unknown";
 
 export interface ProviderCapabilities {
@@ -20,6 +22,8 @@ export interface ProviderCapabilities {
 export interface ProviderRequestContext {
   requestId: string;
   signal?: AbortSignal;
+  parentRunId?: string | null;
+  tracer?: LangSmithTracer | null;
 }
 
 export interface ProviderPage<T> {

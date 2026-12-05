@@ -9,9 +9,12 @@
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify:ai": "vitest run --config vitest.live.config.ts",
+    "deploy:cloudflare": "npm run build && nitro deploy --prebuilt"
   },
   "overrides": {
     "rolldown": "1.2.1",
@@ -97,6 +100,7 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.73.0",
     "vite": "8.1.7",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.0"
   }
 }

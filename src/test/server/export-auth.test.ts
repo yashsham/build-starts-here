@@ -19,22 +19,28 @@ const MOCK_WORKSPACE_ID = "workspace-123";
 const MOCK_RUN_ID = "run-123";
 const MOCK_EXPORT_ID = "export-123";
 
-function createMockJwt(userId: string, workspaceId: string, exp: number = Date.now() + 3600_000): string {
+function createMockJwt(
+  userId: string,
+  workspaceId: string,
+  exp: number = Date.now() + 3600_000,
+): string {
   const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
-  const payload = btoa(JSON.stringify({
-    sub: userId,
-    email: "test@example.com",
-    app_metadata: { workspace_id: workspaceId },
-    aud: "authenticated",
-    iss: "https://test.supabase.co/auth/v1",
-    exp: Math.floor(exp / 1000),
-    iat: Math.floor(Date.now() / 1000),
-  }));
+  const payload = btoa(
+    JSON.stringify({
+      sub: userId,
+      email: "test@example.com",
+      app_metadata: { workspace_id: workspaceId },
+      aud: "authenticated",
+      iss: "https://test.supabase.co/auth/v1",
+      exp: Math.floor(exp / 1000),
+      iat: Math.floor(Date.now() / 1000),
+    }),
+  );
   return `${header}.${payload}.signature`;
 }
 
 function testConfig(env: Record<string, string> = {}): AppConfig {
-  return loadConfig(
+  const baseConfig = loadConfig(
     {
       APP_ENV: "test",
       APP_VERSION: "0.0.0-test",
@@ -46,13 +52,22 @@ function testConfig(env: Record<string, string> = {}): AppConfig {
     },
     { includeProcessEnv: false },
   );
+  // Mock JWTs are not signed by the Supabase JWKS, so verification is skipped.
+  return { ...baseConfig, skipJwtVerification: true };
 }
 
 function createMockSupabase(responses: Map<string, unknown>): SupabaseGateway {
   return {
     configured: true,
     async health() {
-      return { name: "supabase", status: "ok", configured: true, required: false, latencyMs: 1, message: null };
+      return {
+        name: "supabase",
+        status: "ok",
+        configured: true,
+        required: false,
+        latencyMs: 1,
+        message: null,
+      };
     },
     async rest<T>(path: string, init?: unknown): Promise<T> {
       const method = (init as { method?: string } | undefined)?.method ?? "GET";
@@ -85,26 +100,7 @@ function testApp(
   return createApiApp(container);
 }
 
-const MOCK_USER_ID = "user-123";
-const MOCK_WORKSPACE_ID = "workspace-123";
-const MOCK_RUN_ID = "run-123";
-const MOCK_EXPORT_ID = "export-123";
-
 const jwt = createMockJwt(MOCK_USER_ID, MOCK_WORKSPACE_ID);
-
-function createMockJwt(userId: string, workspaceId: string, exp: number = Date.now() + 3600_000): string {
-  const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
-  const payload = btoa(JSON.stringify({
-    sub: userId,
-    email: "test@example.com",
-    app_metadata: { workspace_id: workspaceId },
-    aud: "authenticated",
-    iss: "https://test.supabase.co/auth/v1",
-    exp: Math.floor(exp / 1000),
-    iat: Math.floor(Date.now() / 1000),
-  }));
-  return `${header}.${payload}.signature`;
-}
 
 describe("Export Authorization", () => {
   const mockRun = {
@@ -132,7 +128,15 @@ describe("Export Authorization", () => {
     requested_by: MOCK_USER_ID,
     requested_at: TEST_TIMESTAMP,
     completed_at: TEST_TIMESTAMP,
-    metadata: { scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true } },
+    metadata: {
+      scope: {
+        scope: "all",
+        includePosts: true,
+        includeRelationships: true,
+        includeAnalysis: true,
+        includeRankings: true,
+      },
+    },
     error_summary: null,
     created_at: TEST_TIMESTAMP,
     updated_at: TEST_TIMESTAMP,
@@ -208,7 +212,15 @@ describe("Export Authorization", () => {
       commenter_id: "commenter-1",
       discovery_run_id: MOCK_RUN_ID,
       analysis_status: "completed",
-      assessment: { schoolEcosystemRelevant: true, decisionAuthority: 80, schoolEcosystemRelevance: 75, confidence: "high", indicators: [], rationale: "Strong indicators", evidence: [] },
+      assessment: {
+        schoolEcosystemRelevant: true,
+        decisionAuthority: 80,
+        schoolEcosystemRelevance: 75,
+        confidence: "high",
+        indicators: [],
+        rationale: "Strong indicators",
+        evidence: [],
+      },
       professional_context: {},
       analysis_provider: "groq",
       model_name: "llama-3.3-70b-versatile",
@@ -229,7 +241,13 @@ describe("Export Authorization", () => {
       discovery_run_id: MOCK_RUN_ID,
       analysis_id: "analysis-1",
       overall_score: 85.5,
-      score_breakdown: { schoolEcosystem: 30, decisionAuthority: 25, semanticRelevance: 20, schoolEcosystem: 15, evidenceQuality: 10 },
+      score_breakdown: {
+        schoolEcosystem: 30,
+        decisionAuthority: 25,
+        semanticRelevance: 20,
+        evidenceQuality: 10,
+        evidenceStrength: 15,
+      },
       explanation: "High relevance due to former principal role",
       ranking_version: "v1",
       evidence_strength: "strong",
@@ -239,29 +257,17 @@ describe("Export Authorization", () => {
     },
   ];
 
-  const mockExportRecord = {
-    id: MOCK_EXPORT_ID,
-    discovery_run_id: MOCK_RUN_ID,
-    export_format: "json",
-    export_status: "completed",
-    requested_by: MOCK_USER_ID,
-    requested_at: TEST_TIMESTAMP,
-    completed_at: TEST_TIMESTAMP,
-    metadata: { scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true } },
-    error_summary: null,
-    created_at: TEST_TIMESTAMP,
-    updated_at: TEST_TIMESTAMP,
-  };
-
-  function buildResponses(overrides: Partial<{
-    run: typeof mockRun;
-    exportRecord: typeof mockExportRecord;
-    posts: typeof mockPosts;
-    commenters: typeof mockCommenters;
-    relationships: typeof mockRelationships;
-    analyses: typeof mockAnalyses;
-    scores: typeof mockScores;
-  }> = {}): Map<string, unknown> {
+  function buildResponses(
+    overrides: Partial<{
+      run: typeof mockRun;
+      exportRecord: typeof mockExportRecord;
+      posts: typeof mockPosts;
+      commenters: typeof mockCommenters;
+      relationships: typeof mockRelationships;
+      analyses: typeof mockAnalyses;
+      scores: typeof mockScores;
+    }> = {},
+  ): Map<string, unknown> {
     const responses = new Map<string, unknown>();
 
     const run = overrides.run ?? mockRun;
@@ -274,25 +280,49 @@ describe("Export Authorization", () => {
 
     // Discovery run
     responses.set("GET discovery_runs?id=eq." + MOCK_RUN_ID, [run]);
-    responses.set("GET discovery_runs?workspace_id=eq." + MOCK_WORKSPACE_ID + "&order=created_at.desc&limit=25&offset=0", [run]);
+    responses.set(
+      "GET discovery_runs?workspace_id=eq." +
+        MOCK_WORKSPACE_ID +
+        "&order=created_at.desc&limit=25&offset=0",
+      [run],
+    );
 
     // Export record
+    responses.set("GET export_records", [exportRecord]);
     responses.set("GET export_records?id=eq." + MOCK_EXPORT_ID, [exportRecord]);
     responses.set("POST export_records", [{ id: MOCK_EXPORT_ID }]);
-    responses.set("PATCH export_records?id=eq." + MOCK_EXPORT_ID, [{ ...exportRecord, export_status: "processing" }]);
-    responses.set("PATCH export_records?id=eq." + MOCK_EXPORT_ID + "&export_status=eq.completed", [{ ...exportRecord, export_status: "completed" }]);
+    responses.set("PATCH export_records?id=eq." + MOCK_EXPORT_ID, [
+      { ...exportRecord, export_status: "processing" },
+    ]);
+    responses.set("PATCH export_records?id=eq." + MOCK_EXPORT_ID + "&export_status=eq.completed", [
+      { ...exportRecord, export_status: "completed" },
+    ]);
 
     // Posts
-    responses.set("GET discovered_posts?run_id=eq." + MOCK_RUN_ID + "&order=published_at.desc&limit=100&offset=0", posts);
+    responses.set(
+      "GET discovered_posts?run_id=eq." +
+        MOCK_RUN_ID +
+        "&order=published_at.desc&limit=100&offset=0",
+      posts,
+    );
 
     // Commenters
-    responses.set("GET commenter_profiles?run_id=eq." + MOCK_RUN_ID + "&limit=100&offset=0", commenters);
+    responses.set(
+      "GET commenter_profiles?run_id=eq." + MOCK_RUN_ID + "&limit=100&offset=0",
+      commenters,
+    );
 
     // Relationships
-    responses.set("GET post_commenter_relationships?run_id=eq." + MOCK_RUN_ID + "&limit=100&offset=0", relationships);
+    responses.set(
+      "GET post_commenter_relationships?run_id=eq." + MOCK_RUN_ID + "&limit=100&offset=0",
+      relationships,
+    );
 
     // Analyses
-    responses.set("GET profile_analyses?run_id=eq." + MOCK_RUN_ID + "&limit=100&offset=0", analyses);
+    responses.set(
+      "GET profile_analyses?run_id=eq." + MOCK_RUN_ID + "&limit=100&offset=0",
+      analyses,
+    );
 
     // Scores
     responses.set("GET relevance_scores?run_id=eq." + MOCK_RUN_ID + "&limit=100&offset=0", scores);
@@ -310,11 +340,17 @@ describe("Export Authorization", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "Authorization": `Bearer ${jwt}`,
+          Authorization: `Bearer ${jwt}`,
         },
         body: JSON.stringify({
           format: "json",
-          scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true },
+          scope: {
+            scope: "all",
+            includePosts: true,
+            includeRelationships: true,
+            includeAnalysis: true,
+            includeRankings: true,
+          },
         }),
       });
 
@@ -335,11 +371,17 @@ describe("Export Authorization", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "Authorization": `Bearer ${jwt}`,
+          Authorization: `Bearer ${jwt}`,
         },
         body: JSON.stringify({
           format: "json",
-          scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true },
+          scope: {
+            scope: "all",
+            includePosts: true,
+            includeRelationships: true,
+            includeAnalysis: true,
+            includeRankings: true,
+          },
         }),
       });
 
@@ -359,7 +401,13 @@ describe("Export Authorization", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           format: "json",
-          scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true },
+          scope: {
+            scope: "all",
+            includePosts: true,
+            includeRelationships: true,
+            includeAnalysis: true,
+            includeRankings: true,
+          },
         }),
       });
 
@@ -377,11 +425,17 @@ describe("Export Authorization", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "Authorization": `Bearer ${jwt}`,
+          Authorization: `Bearer ${jwt}`,
         },
         body: JSON.stringify({
           format: "invalid",
-          scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true },
+          scope: {
+            scope: "all",
+            includePosts: true,
+            includeRelationships: true,
+            includeAnalysis: true,
+            includeRankings: true,
+          },
         }),
       });
 
@@ -399,7 +453,7 @@ describe("Export Authorization", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "Authorization": `Bearer ${jwt}`,
+          Authorization: `Bearer ${jwt}`,
         },
         body: JSON.stringify({
           format: "json",
@@ -420,7 +474,7 @@ describe("Export Authorization", () => {
       const app = testApp(testConfig(), { supabase: mockSupabase });
 
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export", {
-        headers: { "Authorization": `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${jwt}` },
       });
 
       expect(res.status).toBe(200);
@@ -437,7 +491,7 @@ describe("Export Authorization", () => {
       const app = testApp(testConfig(), { supabase: mockSupabase });
 
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export", {
-        headers: { "Authorization": `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${jwt}` },
       });
 
       expect(res.status).toBe(400);
@@ -453,7 +507,7 @@ describe("Export Authorization", () => {
       const app = testApp(testConfig(), { supabase: mockSupabase });
 
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export/download", {
-        headers: { "Authorization": `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${jwt}` },
       });
 
       // Should not be 401/403 (will fail due to mock data but auth should pass)
@@ -469,7 +523,7 @@ describe("Export Authorization", () => {
       const app = testApp(testConfig(), { supabase: mockSupabase });
 
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export/download", {
-        headers: { "Authorization": `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${jwt}` },
       });
 
       expect(res.status).toBe(400);
@@ -485,7 +539,7 @@ describe("Export Authorization", () => {
       const app = testApp(testConfig(), { supabase: mockSupabase });
 
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export/download", {
-        headers: { "Authorization": `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${jwt}` },
       });
 
       expect(res.status).toBe(400);
@@ -518,17 +572,23 @@ describe("Export Authorization", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "Authorization": `Bearer ${jwt}`,
+          Authorization: `Bearer ${jwt}`,
         },
         body: JSON.stringify({
           format: "json",
-          scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true },
+          scope: {
+            scope: "all",
+            includePosts: true,
+            includeRelationships: true,
+            includeAnalysis: true,
+            includeRankings: true,
+          },
         }),
       });
 
       // Download and verify structure
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export/download", {
-        headers: { "Authorization": `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${jwt}` },
       });
 
       // Note: This will fail due to mock data structure, but we verify the endpoint is protected
@@ -545,16 +605,22 @@ describe("Export Authorization", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "Authorization": `Bearer ${jwt}`,
+          Authorization: `Bearer ${jwt}`,
         },
         body: JSON.stringify({
           format: "csv",
-          scope: { scope: "all", includePosts: true, includeRelationships: true, includeAnalysis: true, includeRankings: true },
+          scope: {
+            scope: "all",
+            includePosts: true,
+            includeRelationships: true,
+            includeAnalysis: true,
+            includeRankings: true,
+          },
         }),
       });
 
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export/download", {
-        headers: { "Authorization": `Bearer ${jwt}` },
+        headers: { Authorization: `Bearer ${jwt}` },
       });
 
       expect(res.status).not.toBe(401);
@@ -574,7 +640,7 @@ describe("Export Authorization", () => {
 
       // User A tries to download User B's export
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export/download", {
-        headers: { "Authorization": `Bearer ${userAJwt}` },
+        headers: { Authorization: `Bearer ${userAJwt}` },
       });
 
       expect(res.status).toBe(400);
@@ -584,12 +650,14 @@ describe("Export Authorization", () => {
 
     it("prevents user from listing another user's exports", async () => {
       const userAJwt = createMockJwt("user-a", "workspace-a");
-      const responses = buildResponses({ run: { ...mockRun, user_id: "user-b", workspace_id: "workspace-b" } });
+      const responses = buildResponses({
+        run: { ...mockRun, user_id: "user-b", workspace_id: "workspace-b" },
+      });
       const mockSupabase = createMockSupabase(responses);
       const app = testApp(testConfig(), { supabase: mockSupabase });
 
       const res = await app.request("/api/v1/discovery/" + MOCK_RUN_ID + "/export", {
-        headers: { "Authorization": `Bearer ${userAJwt}` },
+        headers: { Authorization: `Bearer ${userAJwt}` },
       });
 
       expect(res.status).toBe(400);

@@ -106,7 +106,10 @@ export function normaliseVector(vector: number[]): number[] | null {
 /**
  * Validates that an embedding result contains valid numeric values.
  */
-export function validateEmbedding(vector: number[], expectedDimensions: number): {
+export function validateEmbedding(
+  vector: number[],
+  expectedDimensions: number,
+): {
   valid: boolean;
   error: string | null;
 } {

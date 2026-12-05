@@ -18,7 +18,9 @@ import { sanitizeFilename } from "../domain/value-objects/export";
 import type { ExportFormat, ExportScopeConfig } from "../domain/value-objects/export";
 import { sourceIdToKind } from "../utils/commenter-identity";
 import { TargetCategoryRegistry } from "../services/target-category-registry";
-import { requireAuth } from "../middleware/auth";
+import { assertRunOwnership, requireAuth } from "../middleware/auth";
+import { isRankingRelevanceCategory } from "../domain/value-objects/ranking";
+import type { RankingFilter } from "../services/ranking-service";
 
 const COMPLETENESS_WEIGHTS: Record<string, number> = {
   displayName: 20,
@@ -189,12 +191,8 @@ export async function getDiscovery(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  // Verify workspace ownership
-  if (run.workspaceId !== auth.workspaceId) {
-    throw new ValidationError("Access denied: you do not own this discovery run.", [
-      { path: "id", message: "Resource belongs to another user." },
-    ]);
-  }
+  // Verify ownership
+  assertRunOwnership(auth, run);
 
   const commenterExtraction = {
     status: run.status as "pending" | "running" | "completed" | "partial" | "failed",
@@ -592,12 +590,15 @@ export async function getSemanticEvaluation(
   const { id } = params;
 
   if (!container.supabase.configured) {
-    throw new DependencyError("Semantic evaluation results require a configured Supabase connection.", [
-      {
-        path: "endpoint",
-        message: "GET /api/v1/acquisition/discovery/:id/semantic-evaluation",
-      },
-    ]);
+    throw new DependencyError(
+      "Semantic evaluation results require a configured Supabase connection.",
+      [
+        {
+          path: "endpoint",
+          message: "GET /api/v1/acquisition/discovery/:id/semantic-evaluation",
+        },
+      ],
+    );
   }
 
   const run = await container.repositories.discoveryRuns.findById(id);
@@ -612,7 +613,8 @@ export async function getSemanticEvaluation(
       data: {
         runId: id,
         semanticEvaluation: null,
-        message: "Semantic evaluation results are stored in profile embeddings. Use POST /:id/semantic-evaluate to generate.",
+        message:
+          "Semantic evaluation results are stored in profile embeddings. Use POST /:id/semantic-evaluate to generate.",
         pagination,
       },
       meta: {
@@ -799,18 +801,17 @@ export async function getDiscoveryResults(
     throw new NotFoundError(`Discovery run "${id}" not found.`);
   }
 
-  const existingScores = await container.repositories.relevanceScores.listByRun(
-    id,
-    { limit: 1, offset: 0 },
-  );
+  const existingScores = await container.repositories.relevanceScores.listByRun(id, {
+    limit: 1,
+    offset: 0,
+  });
 
   if (existingScores.items.length === 0) {
     return context.json(
       {
         data: {
           runId: id,
-          message:
-            "No ranking scores found for this run. Run analysis and scoring first.",
+          message: "No ranking scores found for this run. Run analysis and scoring first.",
           items: [],
           pagination: pagination,
         },
@@ -899,15 +900,12 @@ export async function getDiscoveryResults(
     error: null,
   } as never;
 
-  const filter: {
-    category?: string;
-    indicators?: string[];
-    minScore?: number;
-    maxScore?: number;
-  } = {};
+  const filter: RankingFilter = {};
 
   const categoryParam = context.req.query("category");
-  if (categoryParam) filter.category = categoryParam as any;
+  if (categoryParam && isRankingRelevanceCategory(categoryParam)) {
+    filter.category = categoryParam;
+  }
 
   const minScoreParam = context.req.query("minScore");
   if (minScoreParam) filter.minScore = parseInt(minScoreParam, 10);
@@ -915,16 +913,12 @@ export async function getDiscoveryResults(
   const maxScoreParam = context.req.query("maxScore");
   if (maxScoreParam) filter.maxScore = parseInt(maxScoreParam, 10);
 
-  const ranked = container.ranking.rankProfiles(
-    aggregatedResult,
-    filter as never,
-    { limit: pagination.limit, offset: pagination.offset },
-  );
+  const ranked = container.ranking.rankProfiles(aggregatedResult, filter, {
+    limit: pagination.limit,
+    offset: pagination.offset,
+  });
 
-  const entriesWithPosts = await container.ranking.loadAssociatedPosts(
-    ranked.items as never,
-    id,
-  );
+  const entriesWithPosts = await container.ranking.loadAssociatedPosts(ranked.items as never, id);
 
   return context.json(
     {
@@ -1014,10 +1008,7 @@ export async function createExport(
   const exportRecord = await container.exportService.createExportRecord(request);
 
   // Update status to processing
-  await container.exportService.updateExportStatus(
-    exportRecord.id,
-    EXPORT_STATUS_PROCESSING,
-  );
+  await container.exportService.updateExportStatus(exportRecord.id, EXPORT_STATUS_PROCESSING);
 
   try {
     // Generate export data
@@ -1043,8 +1034,7 @@ export async function createExport(
           scope: input.scope,
           status: EXPORT_STATUS_COMPLETED,
           recordCounts: packageData.metadata.recordCounts,
-          partialExtractionWarning:
-            packageData.metadata.partialExtractionWarning,
+          partialExtractionWarning: packageData.metadata.partialExtractionWarning,
           createdAt: exportRecord.createdAt,
         },
         meta: {
@@ -1067,7 +1057,11 @@ export async function createExport(
 }
 
 /**
- * Get export record status by ID.
+ * Get export record status for a discovery run.
+ *
+ * The route is run-scoped (`/api/v1/acquisition/discovery/:id/export`), so
+ * `:id` is the discovery run id and the most recent export for that run is
+ * returned.
  */
 export async function getExport(
   context: Context<AppBindings>,
@@ -1090,9 +1084,9 @@ export async function getExport(
     ]);
   }
 
-  const exportRecord = await container.exportService.getExportRecord(id);
+  const exportRecord = await container.exportService.getLatestExportForRun(id);
   if (!exportRecord) {
-    throw new NotFoundError(`Export "${id}" not found.`);
+    throw new NotFoundError(`No export found for discovery run "${id}".`);
   }
 
   return context.json(
@@ -1120,7 +1114,10 @@ export async function getExport(
 }
 
 /**
- * Download export file content.
+ * Download export file content for a discovery run.
+ *
+ * The route is run-scoped (`/api/v1/acquisition/discovery/:id/export/download`),
+ * so `:id` is the discovery run id.
  */
 export async function downloadExport(
   context: Context<AppBindings>,
@@ -1143,9 +1140,9 @@ export async function downloadExport(
     ]);
   }
 
-  const exportRecord = await container.exportService.getExportRecord(id);
+  const exportRecord = await container.exportService.getLatestExportForRun(id);
   if (!exportRecord) {
-    throw new NotFoundError(`Export "${id}" not found.`);
+    throw new NotFoundError(`No export found for discovery run "${id}".`);
   }
 
   if (exportRecord.exportStatus !== EXPORT_STATUS_COMPLETED) {
@@ -1158,31 +1155,26 @@ export async function downloadExport(
   }
 
   // Re-generate the export data to serve the file
-  const run = await container.repositories.discoveryRuns.findById(
-    exportRecord.discoveryRunId,
-  );
+  const run = await container.repositories.discoveryRuns.findById(exportRecord.discoveryRunId);
   if (!run) {
-    throw new NotFoundError(
-      `Discovery run "${exportRecord.discoveryRunId}" not found.`,
-    );
+    throw new NotFoundError(`Discovery run "${exportRecord.discoveryRunId}" not found.`);
   }
 
   // We need to re-generate the data. Since we don't store the actual
   // file content, we re-generate from the stored scope config.
   // The scope config is stored in metadata.
-  const scopeConfigVar = exportRecord.metadata as
-    | { scope: ExportScopeConfig }
-    | undefined;
+  const scopeConfigVar = exportRecord.metadata as { scope: ExportScopeConfig } | undefined;
   const packageData = await container.exportService.generateExportData(
     exportRecord.discoveryRunId,
     exportRecord.exportFormat as ExportFormat,
-    scopeConfigVar?.scope ?? {
-      scope: "all",
-      includePosts: true,
-      includeRelationships: true,
-      includeAnalysis: true,
-      includeRankings: true,
-    } as ExportScopeConfig,
+    scopeConfigVar?.scope ??
+      ({
+        scope: "all",
+        includePosts: true,
+        includeRelationships: true,
+        includeAnalysis: true,
+        includeRankings: true,
+      } as ExportScopeConfig),
     run.workspaceId,
   );
 
@@ -1197,13 +1189,15 @@ export async function downloadExport(
       `edxso-export-${exportRecord.discoveryRunId}-${new Date().toISOString().slice(0, 10)}.csv`,
     );
   } else {
-    const scopeConfigValue: ExportScopeConfig = scopeConfigVar?.scope ?? {
-      scope: "all",
-      includePosts: true,
-      includeRelationships: true,
-      includeAnalysis: true,
-      includeRankings: true,
-    } as ExportScopeConfig;
+    const scopeConfigValue: ExportScopeConfig =
+      scopeConfigVar?.scope ??
+      ({
+        scope: "all",
+        includePosts: true,
+        includeRelationships: true,
+        includeAnalysis: true,
+        includeRankings: true,
+      } as ExportScopeConfig);
     content = container.exportService.generateJson(run, packageData, scopeConfigValue);
     contentType = "application/json; charset=utf-8";
     filename = sanitizeFilename(

@@ -51,9 +51,7 @@ export class ScoringDimensionEvaluator {
     const llmSignal = this.getLLMSignal(assessment, dimension);
 
     // Supporting signal: embedding similarity (0-100)
-    const embeddingSignal = similarity
-      ? Math.round(similarity.similarity * 100)
-      : 0;
+    const embeddingSignal = similarity ? Math.round(similarity.similarity * 100) : 0;
 
     // Context signal: enrichment field completeness (0-100)
     const contextSignal = this.getContextSignal(dimension, enrichmentFields);
@@ -61,11 +59,7 @@ export class ScoringDimensionEvaluator {
     // Combine: LLM is primary (70%), embedding is supporting (20%), context is
     // supplementary (10%). This prevents double-counting because each signal
     // measures a different aspect.
-    const score = Math.round(
-      llmSignal.score * 0.7 +
-        embeddingSignal * 0.2 +
-        contextSignal * 0.1,
-    );
+    const score = Math.round(llmSignal.score * 0.7 + embeddingSignal * 0.2 + contextSignal * 0.1);
 
     const weightedScore = Math.round((score * weight) / 100);
 
@@ -101,8 +95,7 @@ export class ScoringDimensionEvaluator {
 
     // Confidence is based on signal strength, not relevance
     const confidence: AnalysisConfidence =
-      llmSignal.confidence === "high" ||
-        (llmSignal.confidence === "medium" && embeddingSignal > 50)
+      llmSignal.confidence === "high" || (llmSignal.confidence === "medium" && embeddingSignal > 50)
         ? "high"
         : llmSignal.confidence === "medium" || embeddingSignal > 30
           ? "medium"
@@ -153,9 +146,7 @@ export class ScoringDimensionEvaluator {
     };
 
     const indicators = indicatorMap[dimension] ?? [];
-    const detectedIndicators = assessment.indicators.filter((i) =>
-      indicators.includes(i),
-    );
+    const detectedIndicators = assessment.indicators.filter((i) => indicators.includes(i));
 
     if (detectedIndicators.length === 0) {
       return { score: 0, confidence: "low" };
@@ -196,9 +187,7 @@ export class ScoringDimensionEvaluator {
     for (const field of relevantFields) {
       if (fields[field]) present += 1;
     }
-    return relevantFields.length > 0
-      ? Math.round((present / relevantFields.length) * 100)
-    : 0;
+    return relevantFields.length > 0 ? Math.round((present / relevantFields.length) * 100) : 0;
   }
 
   /**

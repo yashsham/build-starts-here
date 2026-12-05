@@ -11,16 +11,20 @@
 
 import type {
   ILlmProvider,
+  LlmAnalysisContext,
   LlmAnalysisRequest,
   LlmAnalysisResult,
 } from "../domain/value-objects/ai-analysis";
 import type { AiProviderConfig } from "../config/env";
+import type { LangSmithTracer } from "../services/langsmith-tracer";
 import { withTimeout } from "../utils/retry";
 import { ConfigurationError, DependencyError } from "../utils/errors";
 
-const DEFAULT_MODEL = "llama-3.1-8b-instant";
+const DEFAULT_MODEL = "openai/gpt-oss-20b";
 const DEFAULT_BASE_URL = "https://api.groq.com/openai/v1";
 const PROVIDER_TIMEOUT_MS = 30000;
+/** Minimum completion budget for Groq JSON mode (smaller budgets fail validation). */
+const MIN_JSON_MAX_TOKENS = 512;
 
 /**
  * Groq LLM provider adapter.
@@ -29,16 +33,18 @@ const PROVIDER_TIMEOUT_MS = 30000;
  * on first request; falls back gracefully when the provider is unavailable.
  */
 export class GroqLlmAdapter implements ILlmProvider {
-  readonly id: "groq" = "groq";
+  readonly id = "groq" as const;
   readonly modelId: string;
   readonly enabled: boolean;
   readonly supportsJsonMode = true;
 
   private readonly config: AiProviderConfig | null;
+  private readonly tracer: LangSmithTracer | null;
   private verified = false;
 
-  constructor(config: AiProviderConfig | null) {
+  constructor(config: AiProviderConfig | null, tracer?: LangSmithTracer | null) {
     this.config = config;
+    this.tracer = tracer ?? null;
     this.modelId = config?.model ?? DEFAULT_MODEL;
     this.enabled = Boolean(config?.apiKey && config.baseUrl);
     this.verified = false;
@@ -59,11 +65,11 @@ export class GroqLlmAdapter implements ILlmProvider {
     try {
       await this.complete(
         {
-          systemPrompt: "You are a helpful assistant. Reply with OK.",
-          userPrompt: "Verify connectivity.",
+          systemPrompt: 'You are a helpful assistant. Reply with JSON: {"ok":true}.',
+          userPrompt: "Verify connectivity. Return json.",
           responseFormat: "json",
           temperature: 0,
-          maxTokens: 5,
+          maxTokens: 512,
         },
         { requestId: "verify" },
       );
@@ -86,17 +92,63 @@ export class GroqLlmAdapter implements ILlmProvider {
    */
   async complete(
     request: LlmAnalysisRequest,
-    context: { requestId: string; signal?: AbortSignal },
+    context: LlmAnalysisContext,
   ): Promise<LlmAnalysisResult> {
+    const tracer = context.tracer ?? this.tracer;
+    const tracingEnabled = tracer?.enabled === true;
+    const startTime = Date.now();
+
     if (!this.config || !this.enabled || !this.config.apiKey) {
-      throw new ConfigurationError("Groq provider is not configured.", [
+      const error = new ConfigurationError("Groq provider is not configured.", [
         { path: "GROQ_API_KEY", message: "Groq API key is required." },
       ]);
+      if (tracingEnabled && tracer) {
+        await tracer.recordRun({
+          name: "llm.groq",
+          runType: "llm",
+          inputs: {
+            systemPrompt: request.systemPrompt,
+            userPrompt: request.userPrompt,
+            model: this.modelId,
+            temperature: request.temperature,
+            maxTokens: request.maxTokens,
+            responseFormat: request.responseFormat,
+          },
+          startTime,
+          endTime: Date.now(),
+          error,
+          parentRunId: context.parentRunId,
+        });
+      }
+      throw error;
     }
 
     const config = this.config;
-    const startTime = Date.now();
 
+    // Groq rejects `response_format: json_object` unless the word "json"
+    // appears in the prompt, so guarantee it is always present.
+    const useJsonMode = request.responseFormat === "json";
+    const mentionsJson = /json/i.test(request.systemPrompt) || /json/i.test(request.userPrompt);
+    const userPrompt =
+      useJsonMode && !mentionsJson
+        ? `${request.userPrompt}\n\nRespond with a single valid JSON object.`
+        : request.userPrompt;
+
+    // Groq JSON mode fails with an empty generation when the token budget is
+    // too small for the model to emit a complete object.
+    const maxTokens = useJsonMode
+      ? Math.max(request.maxTokens, MIN_JSON_MAX_TOKENS)
+      : request.maxTokens;
+    const traceInputs = {
+      systemPrompt: request.systemPrompt,
+      userPrompt,
+      model: this.modelId,
+      temperature: request.temperature,
+      maxTokens: request.maxTokens,
+      responseFormat: request.responseFormat,
+    };
+
+    let result: LlmAnalysisResult;
     try {
       const response = await withTimeout(
         (signal) =>
@@ -110,11 +162,11 @@ export class GroqLlmAdapter implements ILlmProvider {
               model: this.modelId,
               messages: [
                 { role: "system", content: request.systemPrompt },
-                { role: "user", content: request.userPrompt },
+                { role: "user", content: userPrompt },
               ],
               temperature: request.temperature,
-              max_tokens: request.maxTokens,
-              response_format: request.responseFormat === "json" ? { type: "json_object" } : undefined,
+              max_tokens: maxTokens,
+              response_format: useJsonMode ? { type: "json_object" } : undefined,
               stream: false,
             }),
             signal: context.signal ?? null,
@@ -127,10 +179,9 @@ export class GroqLlmAdapter implements ILlmProvider {
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => "");
-        throw new DependencyError(
-          `Groq API error (${response.status}): ${errorText}`,
-          { status: response.status },
-        );
+        throw new DependencyError(`Groq API error (${response.status}): ${errorText}`, {
+          status: response.status,
+        });
       }
 
       const data = await response.json();
@@ -139,7 +190,7 @@ export class GroqLlmAdapter implements ILlmProvider {
       const inputTokens = data.usage?.prompt_tokens ?? null;
       const outputTokens = data.usage?.completion_tokens ?? null;
 
-      return {
+      result = {
         text,
         modelId: this.modelId,
         provider: "groq",
@@ -147,10 +198,42 @@ export class GroqLlmAdapter implements ILlmProvider {
         latencyMs,
       };
     } catch (error) {
-      if (error instanceof DependencyError) throw error;
-      throw new DependencyError(
-        `Groq completion failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const completionError =
+        error instanceof DependencyError
+          ? error
+          : new DependencyError(
+              `Groq completion failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+      if (tracingEnabled && tracer) {
+        await tracer.recordRun({
+          name: "llm.groq",
+          runType: "llm",
+          inputs: traceInputs,
+          startTime,
+          endTime: Date.now(),
+          error: completionError,
+          parentRunId: context.parentRunId,
+        });
+      }
+      throw completionError;
     }
+
+    if (tracingEnabled && tracer) {
+      await tracer.recordRun({
+        name: "llm.groq",
+        runType: "llm",
+        inputs: traceInputs,
+        outputs: {
+          text: result.text,
+          usage: result.usage,
+          modelId: result.modelId,
+        },
+        startTime,
+        endTime: Date.now(),
+        parentRunId: context.parentRunId,
+      });
+    }
+
+    return result;
   }
 }

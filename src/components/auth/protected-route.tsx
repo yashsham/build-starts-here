@@ -5,12 +5,12 @@
  * Redirects to login if not authenticated.
  */
 
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Outlet, Navigate, useLocation } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 
-export function ProtectedRoute() {
+export function ProtectedRoute({ children }: { children?: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
 
@@ -27,10 +27,12 @@ export function ProtectedRoute() {
     return <Navigate to="/login" search={{ redirect: location.pathname }} replace />;
   }
 
-  return <Outlet />;
+  // Used both as a layout route (children absent -> render the outlet) and as a
+  // wrapper around a single page.
+  return <>{children ?? <Outlet />}</>;
 }
 
-export function PublicRoute() {
+export function PublicRoute({ children }: { children?: ReactNode }) {
   const { user, loading } = useAuth();
 
   if (loading) {
@@ -45,5 +47,5 @@ export function PublicRoute() {
     return <Navigate to="/" replace />;
   }
 
-  return <Outlet />;
+  return <>{children ?? <Outlet />}</>;
 }

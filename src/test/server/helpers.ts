@@ -8,7 +8,7 @@ import { NoopLogger } from "@/server/utils/logger";
 export const TEST_TIMESTAMP = "2026-12-01T00:00:00.000Z";
 
 export function testConfig(env: Record<string, string> = {}): AppConfig {
-  return loadConfig(
+  const baseConfig = loadConfig(
     {
       APP_ENV: "test",
       APP_VERSION: "0.0.0-test",
@@ -17,6 +17,11 @@ export function testConfig(env: Record<string, string> = {}): AppConfig {
     },
     { includeProcessEnv: false },
   );
+  // Enable skipJwtVerification for tests (uses mock JWT tokens)
+  return {
+    ...baseConfig,
+    skipJwtVerification: true,
+  } as AppConfig;
 }
 
 export function fakeSupabase(

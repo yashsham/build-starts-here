@@ -298,18 +298,9 @@ export function formatDate(value: string | null | undefined): string {
 /**
  * Convert an array of rows to CSV string with headers.
  */
-export function rowsToCsv<T extends Record<string, unknown>>(
-  columns: string[],
-  rows: T[],
-): string {
+export function rowsToCsv<T extends Record<string, unknown>>(columns: string[], rows: T[]): string {
   const header = columns.map((c) => escapeCsvValue(c)).join(",");
-  const body = rows
-    .map((row) =>
-      columns
-        .map((c) => escapeCsvValue(row[c]))
-        .join(","),
-    )
-    .join("\n");
+  const body = rows.map((row) => columns.map((c) => escapeCsvValue(row[c])).join(",")).join("\n");
 
   return body.length > 0 ? `${header}\n${body}` : `${header}\n`;
 }
@@ -371,9 +362,7 @@ export function validateReferentialIntegrity(
   // Every relationship must reference an existing post and commenter
   for (const rel of relationships) {
     if (!postIds.has(rel.postId)) {
-      errors.push(
-        `Relationship ${rel.relationshipId} references non-existent post ${rel.postId}`,
-      );
+      errors.push(`Relationship ${rel.relationshipId} references non-existent post ${rel.postId}`);
     }
     if (!commenterIds.has(rel.commenterId)) {
       errors.push(
@@ -394,9 +383,7 @@ export function validateReferentialIntegrity(
   // Every ranking must reference an existing commenter
   for (const ranking of rankings) {
     if (!commenterIds.has(ranking.commenterId)) {
-      errors.push(
-        `Ranking for commenter ${ranking.commenterId} references non-existent commenter`,
-      );
+      errors.push(`Ranking for commenter ${ranking.commenterId} references non-existent commenter`);
     }
   }
 

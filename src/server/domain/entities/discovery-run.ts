@@ -20,6 +20,8 @@ export interface DiscoveryRunError {
 export interface DiscoveryRun {
   id: string;
   workspaceId: string;
+  /** Owner of the run; `null` for runs created without an authenticated user. */
+  userId?: string | null;
   phrase: string;
   sourceId: string;
   status: DiscoveryRunStatus;

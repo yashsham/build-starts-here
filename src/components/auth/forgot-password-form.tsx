@@ -50,7 +50,8 @@ export function ForgotPasswordForm() {
           <div className="text-center">
             <RotateCcw className="size-12 mx-auto text-green-500" />
             <p className="mt-4 text-muted-foreground">
-              The reset link expires in 24 hours. If you don't see the email, check your spam folder.
+              The reset link expires in 24 hours. If you don't see the email, check your spam
+              folder.
             </p>
           </div>
           <Button onClick={() => navigate({ to: "/login" })} className="w-full">

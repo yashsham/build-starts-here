@@ -92,9 +92,9 @@ export function buildUserPromptV1(input: AnalysisInput): string {
   sections.push("");
   sections.push("TASK:");
   sections.push(
-    "Classify this professional against the school-ecosystem target categories above. "
-    + "Evaluate professional context, experience, relationships, and available evidence — not just job-title keywords. "
-    + "Return valid JSON matching the required schema.",
+    "Classify this professional against the school-ecosystem target categories above. " +
+      "Evaluate professional context, experience, relationships, and available evidence — not just job-title keywords. " +
+      "Return valid JSON matching the required schema.",
   );
 
   return sections.join("\n");
